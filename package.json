@@ -1,0 +1,14 @@
+{
+  "name": "lowtide",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A radar for long-tail Solana tokens: CoinGecko on-chain data, plain risk flags, live on-chain verification.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "collect": "node --env-file-if-exists=.env scripts/collect.mjs",
+    "serve": "node scripts/serve.mjs"
+  }
+}

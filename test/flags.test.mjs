@@ -1,0 +1,76 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags } from '../site/lib/flags.mjs'
+import { parseTokenInfo } from '../site/lib/parse.mjs'
+
+const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url)))
+const NOW = Date.parse('2026-12-02T08:00:00Z')
+const base = { liq_usd: 300_000, vol24: 100_000, buys24: 500, sells24: 400, chg1h: 2, pool_created_at: '2026-10-01T00:00:00Z', cg_id: 'x' }
+const ids = (f) => f.map((x) => x.id)
+
+test('a healthy, deep, listed token gets no warnings', () => {
+  const f = tokenFlags(base, parseTokenInfo(fx('token_info')), NOW)
+  assert.deepEqual(f.filter((x) => x.level !== 'info'), [])
+  assert.deepEqual(riskScore(f), { score: 0, level: 'low' })
+})
+
+test('live authorities, honeypot and blocked sells are dangers', () => {
+  const info = { mint_authority: true, freeze_authority: true, honeypot: true, gt_score: 50, dist: null }
+  const f = tokenFlags({ ...base, buys24: 40, sells24: 0 }, info, NOW)
+  assert.deepEqual(ids(f.filter((x) => x.level === 'danger')).sort(), ['freeze', 'honeypot', 'mint', 'nosells'])
+  assert.equal(riskScore(f).level, 'high')
+  assert.equal(riskScore(f).score, 100)
+})
+
+test('liquidity bands, churn, concentration, dev, holders, age', () => {
+  assert.equal(tokenFlags({ ...base, liq_usd: 4000 }, null, NOW).find((x) => x.id === 'thin').level, 'danger')
+  assert.equal(tokenFlags({ ...base, liq_usd: 30_000 }, null, NOW).find((x) => x.id === 'shallow').level, 'warn')
+  assert.ok(ids(tokenFlags({ ...base, vol24: 300_000 * 25 }, null, NOW)).includes('churn'))
+  const info = { gt_score: 10, holders: 40, dev_pct: 12, dist: { top10: 64 } }
+  const f = tokenFlags({ ...base, pool_created_at: '2026-12-02T07:40:00Z' }, info, NOW)
+  assert.equal(f.find((x) => x.id === 'top10').level, 'danger')
+  assert.ok(['dev', 'holders', 'gtscore', 'age'].every((id) => f.find((x) => x.id === id)?.level === 'warn'))
+  assert.match(f.find((x) => x.id === 'age').text, /20 minutes/)
+  assert.equal(tokenFlags(base, { dist: { top10: 35 } }, NOW).find((x) => x.id === 'top10').level, 'warn')
+})
+
+test('the brand-new pump.fun fixture is pending details and thin', () => {
+  const t = { liq_usd: 1611, vol24: 0, buys24: 1, sells24: 0, chg1h: 4.9, pool_created_at: '2026-12-02T06:44:43Z', cg_id: null }
+  const f = tokenFlags(t, parseTokenInfo(fx('token_info_new')), NOW)
+  assert.deepEqual(ids(f).sort(), ['age', 'gtscore', 'thin', 'unlisted'])
+})
+
+test('tiers and exit loss math', () => {
+  assert.deepEqual([5e3, 2e4, 1e5, 1e6, null].map(liquidityTier), ['thin', 'shallow', 'medium', 'deep', 'unknown'])
+  assert.equal(exitLoss(1000, 2000), 0.5) // selling the whole quote side halves the value
+  assert.ok(Math.abs(exitLoss(1000, 1_000_000) - 1000 / 501_000) < 1e-12) // 0.2% on a $1M pool
+  assert.equal(exitLoss(10, 0), 1)
+})
+
+test('summarize counts shares and groups by dex', () => {
+  const mk = (dex, level, info, flags) => ({ dex, liq_usd: 1e4, vol24: 5e3, risk: { level }, info, flags })
+  const s = summarize([
+    mk('pumpswap', 'high', { mint_authority: true, dist: { top10: 70 } }, [{ id: 'mint', level: 'danger' }]),
+    mk('pumpswap', 'low', { mint_authority: false, dist: { top10: 10 } }, []),
+    mk('meteora', 'medium', null, [{ id: 'thin', level: 'danger' }, { id: 'pending', level: 'info' }]),
+  ])
+  assert.equal(s.tokens, 3)
+  assert.equal(s.high, 1)
+  assert.equal(s.mint_live_share, 0.5)
+  assert.equal(s.top10_over_50_share, 0.5)
+  assert.equal(s.flagged_share, 2 / 3)
+  assert.deepEqual(s.by_dex[0], { dex: 'pumpswap', n: 2, high: 1, liq: 2e4 })
+})
+
+test('chainFlags reads authorities, risky extensions and disagreements with CoinGecko', () => {
+  const mint = { mintAuthority: 'Mint1111111111111111111111111111111111111111', freezeAuthority: null, extensions: [
+    { name: 'permanentDelegate', state: { delegate: 'Dele1111111111111111111111111111111111111111' } },
+    { name: 'transferFeeConfig', state: { newerTransferFee: { transferFeeBasisPoints: 250 } } },
+    { name: 'metadataPointer', state: {} },
+  ] }
+  const f = chainFlags(mint, { top10ExLp: 55 }, { mint_authority: false, freeze_authority: false })
+  assert.deepEqual(ids(f), ['mint', 'ext-permanentDelegate', 'ext-transferFeeConfig', 'top10', 'mismatch-mint'])
+  assert.match(f[2].text, /2\.50%/)
+  assert.deepEqual(chainFlags({ mintAuthority: null, freezeAuthority: null, extensions: [] }, { top10ExLp: 12 }, null), [])
+})
