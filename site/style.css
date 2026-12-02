@@ -90,7 +90,7 @@ tbody tr:hover { background: #10272f; }
 .head .links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
-.kpi span { color: var(--muted); font-size: 12px; display: block; }
+.kpi > span { color: var(--muted); font-size: 12px; display: block; }
 .kpi b { font-size: 16px; white-space: nowrap; }
 
 .chart svg { width: 100%; height: auto; display: block; }

@@ -1,0 +1,49 @@
+# Refreshes the radar data from the CoinGecko API every 15 minutes and publishes site/ to GitHub Pages.
+# Needs: the repository secret COINGECKO_API_KEY, and Settings > Pages > Source = "GitHub Actions".
+name: radar
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *' # every 15 min, off the :00 rush when GitHub delays scheduled runs
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+      - name: Collect CoinGecko data
+        run: node scripts/collect.mjs
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          # reuse the token details and charts published by the previous run (saves API calls)
+          PREV_BASE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

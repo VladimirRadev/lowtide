@@ -12,6 +12,7 @@ const safeImg = (u) => (typeof u === 'string' && u.startsWith('https://') && !u.
 const price = (v) => (v == null ? 'n/a' : '$' + (v >= 1 ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v.toLocaleString('en-US', { maximumSignificantDigits: 4, maximumFractionDigits: 12 })))
 const pctTxt = (v) => (v == null ? 'n/a' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(Math.abs(v) < 10 ? 1 : 0)}%</span>`)
 const share = (x) => `${Math.round(x * 100)}%`
+const compact = (n) => (n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : n.toLocaleString('en-US'))
 const ago = (iso) => {
   if (!iso) return 'n/a'
   const m = (Date.now() - Date.parse(iso)) / 60000
@@ -154,7 +155,7 @@ async function tokenView(mint) {
     <div class="kpis">
       ${kpi('Price', price(t.price_usd))}${kpi('Liquidity', `${usd(t.liq_usd)} <span class="tier ${t.tier}" style="display:inline">${t.tier}</span>`)}
       ${kpi('Volume 24h', usd(t.vol24))}${kpi('FDV', usd(t.fdv_usd))}${kpi('Change 1h / 24h', `${pctTxt(t.chg1h)} / ${pctTxt(t.chg24)}`)}
-      ${kpi('Buys / sells 24h', `${t.buys24.toLocaleString('en-US')} / ${t.sells24.toLocaleString('en-US')}`)}
+      ${kpi('Buys / sells 24h', `${compact(t.buys24)} / ${compact(t.sells24)}`)}
       ${kpi('Holders', i?.holders?.toLocaleString('en-US') ?? 'n/a')}${kpi('GeckoTerminal score', i?.gt_score != null ? Math.round(i.gt_score) + '/100' : 'n/a')}
     </div>
     <div class="grid cols2">
@@ -200,9 +201,12 @@ async function drawChart(mint) {
   const c = (await r.json()).candles
   if (c.length < 2) { box.textContent = 'Not enough trading history yet.'; return }
   const W = 1100, H = 240, VH = 46, pad = 4
-  const closes = c.map((x) => x[4]), lo = Math.min(...c.map((x) => x[3])), hi = Math.max(...c.map((x) => x[2])), vmax = Math.max(...c.map((x) => x[5])) || 1
+  // shortcut: the y-axis spans the 2nd-98th percentile of closes, so one bad print does not flatten the line;
+  // points outside are clamped to the edge. Switch to a log scale if real 100x moves need to show.
+  const closes = c.map((x) => x[4]), sorted = [...closes].sort((a, b) => a - b), vmax = Math.max(...c.map((x) => x[5])) || 1
+  const lo = sorted[Math.floor(sorted.length * 0.02)], hi = sorted[Math.ceil(sorted.length * 0.98) - 1]
   const X = (k) => pad + (k / (c.length - 1)) * (W - 2 * pad)
-  const Y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - VH - 2 * pad - 10)
+  const Y = (v) => pad + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo || 1)) * (H - VH - 2 * pad - 10)
   const line = closes.map((v, k) => `${k ? 'L' : 'M'}${X(k).toFixed(1)},${Y(v).toFixed(1)}`).join('')
   const up = closes.at(-1) >= closes[0]
   const col = up ? '#4ade80' : '#f87171'
@@ -216,7 +220,7 @@ async function drawChart(mint) {
     <line id="cursor" x1="0" x2="0" y1="0" y2="${H}" stroke="#e3eef2" stroke-opacity=".3" visibility="hidden"/></svg>`
   const svg = box.querySelector('svg'), cur = svg.querySelector('#cursor'), out = document.getElementById('readout')
   const first = closes[0], last = closes.at(-1)
-  out.innerHTML = `7-day change ${pctTxt(((last - first) / first) * 100)} · range ${price(lo)} to ${price(hi)} · hover the chart for each hour`
+  out.innerHTML = `${c.length < 24 ? `Only ${c.length} hourly candles: the pool is young · ` : ''}${c.length < 24 ? 'change' : '7-day change'} ${pctTxt(((last - first) / first) * 100)} · range ${price(lo)} to ${price(hi)} · hover the chart for each hour`
   svg.onmousemove = (e) => {
     const b = svg.getBoundingClientRect()
     const k = Math.max(0, Math.min(c.length - 1, Math.round((((e.clientX - b.left) / b.width) * W - pad) / ((W - 2 * pad) / (c.length - 1)))))
@@ -296,7 +300,7 @@ async function runWallet(addr) {
     const rows = found.map((h) => {
       const t = h.token, value = h.amount * (t.price_usd ?? 0)
       return { t, amount: h.amount, value, loss: exitLoss(value, t.liq_usd), poolShare: t.liq_usd ? value / t.liq_usd : null }
-    }).sort((a, b) => b.t.risk.score - a.t.risk.score || b.value - a.value)
+    }).sort((a, b) => b.value - a.value)
     const dust = rows.filter((r) => r.value < 1).length
     rows.splice(0, rows.length, ...rows.filter((r) => r.value >= 1))
     const total = rows.reduce((s, r) => s + r.value, 0)
