@@ -2,14 +2,15 @@
 
 **A radar for long-tail Solana tokens: CoinGecko on-chain data turned into plain risk flags, checked live against the chain.**
 
-- Live app: https://vladimirradev.github.io/lowtide/ *(goes live when this repository is published)*
-- Demo video (under 3 minutes): *link added at submission*
+- Live app: https://vladimirradev.github.io/lowtide/
+- Code: https://github.com/VladimirRadev/lowtide
+- Demo video (under 3 minutes): linked in the hackathon submission
 - Track: Long Tail hackathon (Superteam Earn × CoinGecko API), **Analytics, Data & Media**
 
 Lowtide is for people who look at small Solana tokens before they buy, and for people who already hold some. Every 15 minutes it pulls the long tail of Solana from the CoinGecko API (pools with $5k to $3M of liquidity, new pools that already have real liquidity, and the trending pools), and answers three questions for each token in plain sentences:
 
 1. **Can I get out?** Liquidity, and what selling $100, $1k, $10k or $50k would cost in price impact.
-2. **Who holds it?** Top-10 concentration with pool vaults removed, the developer's share, the number of holders, and **shared whales**: wallets that sit among the top holders of many radar tokens at once.
+2. **Who holds it?** Top-10 concentration with pools and other program-owned accounts removed, the developer's share, the number of holders, and **shared whales**: ordinary wallets that hold 0.1% or more of three or more radar tokens at once.
 3. **What can the issuer still do?** Mint and freeze authority, honeypot signals, and, read live from the chain, Token-2022 powers such as a permanent delegate or a pause switch.
 
 It is read-only: no swaps, no transactions, no signatures, no LLM.
@@ -37,7 +38,7 @@ All market and token data comes from the CoinGecko API (Analyst plan, on-chain e
 | `GET /onchain/pools/megafilter` (sorted by creation time, 2 pages) | "New with liquidity": the newest pools that already hold $5k+ and trade | every run |
 | `GET /onchain/networks/solana/trending_pools?duration=24h` | The trending list | every run |
 | `GET /onchain/networks/solana/tokens/{address}/info` | GeckoTerminal trust score and its parts, holder count and distribution, mint and freeze authority, honeypot status, developer holding, CoinGecko listing | each token every 2 h |
-| `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=40` | The 20 largest holders that are not pools: pool-free top-10 share and the shared-whale analysis | each token every 3 h |
+| `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=40` | The 20 largest holders that are ordinary wallets (pools, pool authorities and program-owned accounts removed): the top-10 share and the shared-whale analysis | each token every 3 h |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/hour?limit=168` | The 7-day hourly chart of the token's deepest pool | each token every 1 h |
 | `GET /key` | API calls used this month, shown in the header | every run |
 
@@ -45,7 +46,7 @@ The pools come with `include=base_token,quote_token,dex`, so one call gives pric
 
 ### Call budget
 
-The Analyst key allows 500,000 calls per month and 500 per minute, until 31 Dec 2026. Each run has hard caps:
+The Analyst key allows 500,000 calls per month and 500 per minute, until 31 Dec 2026. Each run caps the number of requests it starts:
 
 | Per run | Calls |
 |---|---|
@@ -53,9 +54,10 @@ The Analyst key allows 500,000 calls per month and 500 per minute, until 31 Dec 
 | Token info, refreshed after 2 h, at most | 40 |
 | Top holders, refreshed after 3 h, at most | 20 |
 | Hourly OHLCV, refreshed after 1 h, at most | 30 |
-| **Worst case per run** | **97** |
+| **Requests per run, first attempts** | **97** |
 
-- Worst case: 97 calls × 96 runs a day = **9,312 calls a day**. From 3 Dec to 22 Dec (results day, 20 days) that is at most **186,240** calls; to 31 Dec (key end, 29 days) at most **270,048**, which is 54% of the 500,000.
+- Retries can add calls: a request answered with 429 or a 5xx error is tried up to two more times. The real worst case is therefore 97 × 3 = **291 calls a run**, 27,936 a day, which over 29 days (to the key's end on 31 Dec) would be 810,144 and exceed the 500,000. It needs every request to fail twice in every run; when the API is down the lists fail first and the run stops after at most 6 × 3 = 18 calls.
+- Without retries: 97 × 96 runs a day = **9,312 calls a day**, at most **186,240** to 22 Dec (results day, 20 days from 3 Dec) and **270,048** to 31 Dec, which is 54% of the 500,000.
 - Steady state, measured on 2 Dec with about 90 tokens: a run after a warm start used 7 to 61 calls. Expected use is about 28 list calls + 45 info + 30 holder + 90 OHLCV calls per hour = **about 190 calls an hour, 4,600 a day, 92,000 to 22 Dec**.
 - GitHub often starts scheduled runs late or skips them under load, which only lowers these numbers. Each run reuses the token details and charts the previous run published (it reads them back from the live site), so nothing is fetched twice within its refresh time.
 
@@ -63,7 +65,7 @@ The Analyst key allows 500,000 calls per month and 500 per minute, until 31 Dec 
 
 Lowtide reads Solana mainnet directly from the browser through public JSON-RPC nodes, with no key and no backend.
 
-- **Verify on chain** sends `getAccountInfo` (jsonParsed) for the mint: mint authority, freeze authority, supply, decimals, token program (SPL Token or Token-2022) and every Token-2022 extension. Extensions that give someone power over holders' tokens are flagged: permanent delegate, pausable, default-frozen accounts, non-transferable, transfer fee, transfer hook, mint close authority. It then sends `getTokenLargestAccounts` and `getMultipleAccounts` to find the owner of each of the 20 largest token accounts, adds up accounts per owner, and removes pool vaults by matching owners against the token's pool addresses from CoinGecko (plus the shared Raydium authorities). The result is compared with CoinGecko's figures line by line.
+- **Verify on chain** sends `getAccountInfo` (jsonParsed) for the mint: mint authority, freeze authority, supply, decimals, token program (SPL Token or Token-2022) and every Token-2022 extension. Extensions that give someone power over holders' tokens are flagged: permanent delegate, pausable, default-frozen accounts, non-transferable, transfer fee, transfer hook, mint close authority. It then sends `getTokenLargestAccounts` and `getMultipleAccounts` to find the owner of each of the 20 largest token accounts, adds up accounts per owner, and leaves out pool vaults (owners equal to the token's pool addresses from CoinGecko, or to the Raydium and Meteora DAMM v2 pool authorities) and other program-owned accounts (owners off the ed25519 curve). The result is compared with CoinGecko's figures line by line, and `getEpochInfo` picks the transfer fee in force. For regulated tokenized stocks the issuer's powers (mint, freeze, pause, permanent delegate) are shown as context, not as risk.
 - **Check my wallet** connects an injected Solana wallet (Phantom, Solflare, Backpack) only to read its public key, or takes a pasted address. Free public RPCs refuse `getTokenAccountsByOwner`, so Lowtide derives the wallet's associated token account for every radar token itself (program-derived address: SHA-256 plus the ed25519 off-curve check, for both token programs) and reads them with `getMultipleAccounts` in batches of 10, plus `getBalance` for SOL.
 - RPC endpoints (tested from a browser page on 2 Dec 2026): `solana-rpc.publicnode.com` for account reads (CORS open, at most 10 accounts per `getMultipleAccounts`), `solana-mainnet.gateway.tatum.io` for `getTokenLargestAccounts` (keyless limit: 5 calls a minute). `api.mainnet-beta.solana.com` answers 403 to every request that carries a browser `Origin` header, so it cannot be used from a web page.
 
@@ -92,9 +94,11 @@ npm run serve                   # http://localhost:8080/lowtide/ (same sub-path 
 
 | Level | Points | Rules |
 |---|---|---|
-| Red | 30 | Live mint or freeze authority; honeypot; liquidity under $10k; 20+ buys and no sell in 24h; top-10 holders (pools removed) over 50%. On chain also: permanent delegate, pausable, frozen by default, non-transferable. |
-| Amber | 10 | Liquidity under $50k; 24h volume over 20× liquidity; top-10 over 30%; developer wallet over 5%; under 100 holders; trust score under 30; 3 or more of the top-20 holders shared with other radar tokens; sells 3× buys; ±50% in an hour; pool under 1 hour old; transfer fee or hook. |
-| Blue | 0 | Context: pool under 24 hours old, not listed on CoinGecko, no trust score yet, details pending. |
+| Red | 30 | Live mint or freeze authority; honeypot; liquidity under $10k; 20+ buys and no sell in 24h; top-10 holders over 50% (pools and program accounts removed). On chain also: permanent delegate, pausable, frozen by default, non-transferable. |
+| Amber | 10 | Liquidity under $50k; 24h volume over 20× liquidity; top-10 over 30%; developer wallet over 5%; under 100 holders; trust score under 30; 3 or more top-20 holders (ordinary wallets with 0.1% or more) shared with other radar tokens; sells 3× buys; ±50% in an hour; pool under 1 hour old; transfer fee or hook. |
+| Blue | 0 | Context: pool under 24 hours old, not listed on CoinGecko, no trust score yet, details pending; CoinGecko's top-10 share with pools included (shown only until the pools-excluded figure arrives); for tokenized stocks, the issuer's powers and custody concentration. |
+
+**Tokenized stocks** (CoinGecko category "Tokenized Stocks", or a name ending in "- Backpack Securities") keep mint, freeze, pause and permanent-delegate powers and issuer custody by design. Lowtide shows these facts in grey and leaves these tokens out of the high-risk count; market flags such as thin liquidity still apply.
 
 The risk score is the sum, capped at 100: 60 or more is high, 25 to 59 medium, below 25 low. Exit cost uses a constant-product estimate with half of the liquidity on each side: loss = value / (liquidity / 2 + value).
 
@@ -119,7 +123,8 @@ Everything in this repository was written from 2 Dec 2026, inside the hackathon 
 
 - Exit cost is an estimate for constant-product pools; concentrated-liquidity pools and bonding curves behave differently.
 - The wallet check covers tokens held in associated token accounts and only the tokens on the current radar.
-- Pool vaults are recognised by the pool addresses CoinGecko lists for the token and by the Raydium AMM authorities; a vault of an unlisted pool counts as a holder.
+- Pool vaults are recognised by the pool addresses CoinGecko lists for the token, by the Raydium and Meteora DAMM v2 pool authorities, and by the rule that program-owned (off-curve) addresses are not ordinary wallets. That rule also removes multisig vaults and lock contracts, so a team holding supply in a multisig makes the top-10 share look lower than it is.
+- When CoinGecko returns 0% for every holder (seen for some tokenized stocks), the share shows as n/a.
 - The keyless Tatum gateway allows 5 `getTokenLargestAccounts` calls a minute; when it is busy, Verify still shows the mint checks and says so.
 - Flags describe data. They are not financial advice.
 
