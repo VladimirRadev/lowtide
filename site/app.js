@@ -61,14 +61,14 @@ function radarView() {
     <p class="lead">${s.tokens} long-tail Solana tokens from CoinGecko's on-chain data: pools between $5k and $3M of liquidity, new pools that already have real liquidity, and the trending pools. Together they traded ${usd(s.vol24)} in the last 24 hours; the median token has ${usd(s.median_liq)} of pool liquidity. Each row carries plain flags, and every token can be checked live on chain.</p>
     <div class="grid cols4">
       <div class="card stat"><div class="big danger">${share(s.flagged_share)}</div><p>of radar tokens carry at least one red or amber flag. The most common: ${esc(FLAG_NAMES[s.top_flag?.id] ?? 'none')} (${s.top_flag?.count ?? 0} tokens).</p></div>
-      <div class="card stat"><div class="big warn">${share(s.top10_over_50_share)}</div><p>of the tokens with holder data have 10 wallets holding more than half of the supply.</p></div>
-      <div class="card stat"><div class="big danger">${share(s.mint_live_share)}</div><p>of the checked tokens still have a live mint authority: someone can print more.</p></div>
+      <div class="card stat"><div class="big warn">${share(s.top10_over_50_share)}</div><p>of the tokens with holder data have 10 ordinary wallets (pools and program accounts excluded) holding more than half of the supply.</p></div>
+      <div class="card stat"><div class="big danger">${share(s.mint_live_share)}</div><p>of the checked tokens still have a live mint authority: someone can print more (tokenized stocks left out: their issuers keep it by design).</p></div>
       <div class="card stat"><div class="big info">${share(s.unlisted_share)}</div><p>are not listed on CoinGecko yet. Only on-chain data covers them: this is the long tail.</p></div>
     </div>
     <div class="grid cols2" style="margin-top:14px">
       <div class="card"><h2>Shared whales: the same wallets across many tokens</h2>
-        <p class="muted small" style="margin-top:-6px">Wallets found among the top 20 holders of several radar tokens at once (CoinGecko top-holder data). ${share(s.cluster_share ?? 0)} of the tokens with holder data share 3 or more top holders with other radar tokens: often the same snipers, bundlers or market makers across a wave of launches. Click one to check what it holds.</p>
-        ${(s.clusters ?? []).length ? `<table class="small"><tbody>${s.clusters.slice(0, 6).map((w) => `<tr><td class="left mono"><a href="#/wallet/${esc(w.address)}">${esc(short(w.address))}</a></td><td>${w.n} tokens</td><td class="flagcell">${esc(w.symbols.slice(0, 6).join(', '))}${w.n > 6 ? '…' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No wallet holds top positions in 3+ radar tokens right now.</p>'}
+        <p class="muted small" style="margin-top:-6px">Ordinary wallets that hold at least 0.1% of three or more radar tokens at once (CoinGecko top-holder data; pools and program-owned accounts left out). ${share(s.cluster_share ?? 0)} of the tokens with holder data share 3 or more such holders with other radar tokens. Click one to check what it holds.</p>
+        ${(s.clusters ?? []).length ? `<table class="small"><tbody>${s.clusters.slice(0, 6).map((w) => `<tr><td class="left mono"><a href="#/wallet/${esc(w.address)}">${esc(short(w.address))}</a></td><td>${w.n} tokens</td><td class="flagcell">${esc(w.symbols.slice(0, 6).join(', '))}${w.n > 6 ? '…' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No ordinary wallet holds 0.1%+ of three or more radar tokens right now.</p>'}
       </div>
       <div class="card"><h2>Where the risk sits, by DEX</h2>
         <div class="dexbars">${s.by_dex.slice(0, 7).map((d) => `<span>${esc(d.dex)}</span><div class="bar"><span style="width:${(d.high / dexMax) * 100}%;background:var(--danger)"></span><span style="width:${((d.n - d.high) / dexMax) * 100}%;background:var(--accent);opacity:.55"></span></div><span class="muted">${d.n} tokens · ${share(d.high / d.n)} high risk</span>`).join('')}</div>
@@ -116,7 +116,7 @@ function renderTable() {
   rows.innerHTML = list.map((t) => {
     const loud = t.flags.filter((f) => f.level !== 'info')
     return `<tr data-mint="${esc(t.address)}">
-      <td class="left"><div class="tok">${tokImg(t)}<div><b>${esc(t.symbol)}</b><small>${esc(t.name)}</small></div></div></td>
+      <td class="left"><div class="tok">${tokImg(t)}<div><b>${esc(t.symbol)}</b>${t.tokenized ? STOCK : ''}<small>${esc(t.name)}</small></div></div></td>
       <td><span class="badge ${t.risk.level}">${t.risk.level} ${t.risk.score}</span></td>
       <td>${usd(t.liq_usd)}<span class="tier ${t.tier}">${t.tier}</span></td>
       <td>${usd(t.vol24)}</td><td>${pctTxt(t.chg1h)}</td><td>${pctTxt(t.chg24)}</td>
@@ -150,7 +150,7 @@ async function tokenView(mint) {
     <div class="head">${safeImg(t.image) ? `<img src="${safeImg(t.image)}" alt="">` : ''}
       <div><h1>${esc(t.symbol)} <span class="muted" style="font-weight:400">${esc(t.name)}</span></h1>
       <div class="mono muted">${esc(mint)} · ${esc(t.pool_name)} on ${esc(t.dex)}</div></div>
-      <span class="badge ${t.risk.level}" style="font-size:15px">${t.risk.level} risk · ${t.risk.score}/100</span>
+      <span class="badge ${t.risk.level}" style="font-size:15px">${t.risk.level} risk · ${t.risk.score}/100</span>${t.tokenized ? STOCK : ''}
       <div class="links">${links}</div></div>
     <div class="kpis">
       ${kpi('Price', price(t.price_usd))}${kpi('Liquidity', `${usd(t.liq_usd)} <span class="tier ${t.tier}" style="display:inline">${t.tier}</span>`)}
@@ -162,7 +162,7 @@ async function tokenView(mint) {
       <div class="card chart span2"><h2>Price, last 7 days (hourly, deepest pool)</h2><div id="chart" class="muted small">Loading chart…</div><div class="readout" id="readout"></div></div>
       <div class="card"><h2>Flags from CoinGecko data</h2>${flagList(t.flags)}</div>
       <div class="card verify" id="verify"><h2>Verify on chain</h2>
-        <p class="muted small">Reads Solana mainnet now, from your browser: the mint account (authorities, supply, Token-2022 extensions) and the 20 largest token accounts with their owners. Pool vaults are recognised from CoinGecko's pool addresses and left out of the concentration.</p>
+        <p class="muted small">Reads Solana mainnet now, from your browser: the mint account (authorities, supply, Token-2022 extensions) and the 20 largest token accounts with their owners. Pool vaults (CoinGecko's pool addresses and the Raydium and Meteora pool authorities) and other program-owned accounts are left out of the concentration.</p>
         <button class="primary" id="vbtn">Verify on chain</button><div id="vout"></div></div>
       <div class="card"><h2>Exit liquidity: what selling would cost</h2>
         <p class="muted small">Estimated share of value lost to price impact when selling into the token's pools (constant-product estimate on ${usd(t.liq_usd)} of liquidity).</p>
@@ -179,6 +179,7 @@ async function tokenView(mint) {
   drawChart(mint)
 }
 
+const STOCK = ' <span class="badge stock" title="Regulated tokenized stock: issuer powers are by design">tokenized stock</span>'
 const kpi = (label, val) => `<div class="kpi"><span>${label}</span><b>${val}</b></div>`
 const lossCell = (v, liq) => { const l = exitLoss(v, liq); return `<span class="${l > 0.1 ? 'bad' : l > 0.02 ? 'amber' : 'ok'}">−${(l * 100).toFixed(l < 0.1 ? 2 : 1)}% (${usd(v * l)})</span>` }
 
@@ -188,8 +189,8 @@ function holdersBlock(i, t) {
   const seg = d ? [['Top 10', d.top10, '#f87171'], ['11–20', d.t11_20, '#fbbf24'], ['21–40', d.t21_40, '#7dd3fc'], ['Everyone else', d.rest, '#2dd4bf']] : []
   const gt = i.gt_details ? Object.entries(i.gt_details) : []
   return `${d ? `<div class="bar" style="height:18px">${seg.map(([, v, c]) => `<span style="width:${v}%;background:${c}"></span>`).join('')}</div>
-    <p class="small">${seg.map(([l, v, c]) => `<span class="dot" style="background:${c}"></span>${l}: ${v?.toFixed(1)}%`).join(' &nbsp; ')}</p>` : '<p class="muted">No holder distribution yet.</p>'}
-    ${t.top_holders?.length ? `<p class="small">Top 10 holders with pool vaults removed: <b>${top10Of(t).toFixed(1)}%</b>${t.overlap?.wallets ? ` · <span class="amber">${t.overlap.wallets} of the top 20 also sit in ${t.overlap.linked.length} other radar tokens</span>` : ''}</p>` : ''}
+    <p class="small">${seg.map(([l, v, c]) => `<span class="dot" style="background:${c}"></span>${l}: ${v?.toFixed(1)}%`).join(' &nbsp; ')}<br><span class="muted">CoinGecko's holder distribution, pool vaults included.</span></p>` : '<p class="muted">No holder distribution from CoinGecko (n/a).</p>'}
+    ${t.top_holders?.length ? `<p class="small">Top 10 holders, pools and program accounts removed: <b>${top10Of(t).toFixed(1)}%</b>${t.overlap?.wallets ? ` · <span class="amber">${t.overlap.wallets} of the top 20 also sit in ${t.overlap.linked.length} other radar tokens</span>` : ''}</p>` : ''}
     <p class="small muted">${i.holders?.toLocaleString('en-US') ?? 'Unknown number of'} holders · developer wallet holds ${i.dev_pct != null ? i.dev_pct.toFixed(2) + '%' : 'n/a'} · mint authority ${i.mint_authority ? '<b class="bad">live</b>' : i.mint_authority === false ? 'revoked' : 'unknown'} · freeze authority ${i.freeze_authority ? '<b class="bad">live</b>' : i.freeze_authority === false ? 'revoked' : 'unknown'}</p>
     ${gt.length ? `<h2 style="margin-top:14px">GeckoTerminal score parts</h2><div class="dexbars">${gt.map(([k, v]) => `<span>${esc(k)}</span><div class="bar"><span style="width:${v}%;background:var(--accent)"></span></div><span class="muted">${Math.round(v)}/100</span>`).join('')}</div>` : ''}`
 }
@@ -234,9 +235,9 @@ async function runVerify(t) {
   btn.disabled = true
   btn.textContent = 'Reading Solana mainnet…'
   try {
-    const { mint, conc, concError, slot } = await verifyToken(t.address, t.pools)
+    const { mint, conc, concError, epoch, slot } = await verifyToken(t.address, t.pools)
     const i = t.info
-    const flags = chainFlags(mint, conc, i)
+    const flags = chainFlags(mint, conc, i, { epoch, tokenized: t.tokenized })
     const yes = (b) => (b ? '<b class="bad">live</b>' : '<span class="ok">revoked</span>')
     const cg = (v) => (v == null ? '<span class="muted">unknown</span>' : yes(v))
     const exts = mint.extensions.map((e) => e.name)
@@ -245,9 +246,9 @@ async function runVerify(t) {
       <tr><td>Freeze authority</td><td>${cg(i?.freeze_authority)}</td><td>${yes(mint.freezeAuthority)}</td></tr>
       <tr><td>Token program</td><td class="muted">n/a</td><td>${mint.program}${exts.length ? `<br><span class="small muted">extensions: ${esc(exts.join(', '))}</span>` : ''}</td></tr>
       <tr><td>Supply</td><td class="muted">n/a</td><td>${(Number(mint.supply) / 10 ** mint.decimals).toLocaleString('en-US', { maximumFractionDigits: 0 })}</td></tr>
-      <tr><td>Top 10 holders</td><td>${i?.dist ? i.dist.top10.toFixed(1) + '%' : '<span class="muted">n/a</span>'}</td><td>${conc ? `${conc.top10ExLp.toFixed(1)}% excluding pool vaults<br><span class="small muted">${conc.top10.toFixed(1)}% including them; pool vaults hold ${conc.poolPct.toFixed(1)}%</span>` : `<span class="amber">${esc(concError)}</span>`}</td></tr>
+      <tr><td>Top 10 holders<br><span class="small muted">pools and program accounts excluded</span></td><td>${top10Of(t) != null ? top10Of(t).toFixed(1) + '%' : '<span class="muted">n/a</span>'}</td><td>${conc ? `${conc.top10ExLp.toFixed(1)}%<br><span class="small muted">${conc.top10.toFixed(1)}% with them; pool vaults hold ${conc.poolPct.toFixed(1)}%, other program accounts ${conc.programPct.toFixed(1)}%</span>` : `<span class="amber">${esc(concError)}</span>`}</td></tr>
     </tbody></table>
-    ${conc ? `<details style="margin-top:8px"><summary class="small">Largest owners on chain</summary><table class="small"><tbody>${conc.rows.slice(0, 10).map((r) => `<tr><td class="mono"><a href="https://solscan.io/account/${esc(r.owner)}" target="_blank" rel="noopener">${esc(short(r.owner))}</a>${r.isPool ? ' <span class="badge low">pool</span>' : ''}</td><td>${r.pct.toFixed(2)}%</td><td class="muted">${r.accounts} account${r.accounts > 1 ? 's' : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${conc ? `<details style="margin-top:8px"><summary class="small">Largest owners on chain</summary><table class="small"><tbody>${conc.rows.slice(0, 10).map((r) => `<tr><td class="mono"><a href="https://solscan.io/account/${esc(r.owner)}" target="_blank" rel="noopener">${esc(short(r.owner))}</a>${r.isPool ? ' <span class="badge low">pool</span>' : r.isProgram ? ' <span class="badge low">program</span>' : ''}</td><td>${r.pct.toFixed(2)}%</td><td class="muted">${r.accounts} account${r.accounts > 1 ? 's' : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
     <h2 style="margin-top:14px">Chain verdict: <span class="badge ${riskScore(flags).level}">${flags.length ? flags.length + ' flag' + (flags.length > 1 ? 's' : '') : 'clean'}</span></h2>
     ${flagList(flags)}
     <p class="small muted">Read at slot ${slot?.toLocaleString('en-US') ?? 'n/a'} through ${new URL(RPC.accounts).host} and ${new URL(RPC.largest).host}.</p>`
@@ -339,9 +340,10 @@ function aboutView() {
       <dt>This refresh</dt><dd>${r.tokens.length} tokens, ${r.calls_this_run} API calls, generated ${esc(new Date(r.generated_at).toUTCString())}.${r.errors.length ? ` Errors: ${esc(r.errors.join('; '))}` : ''}</dd>
     </dl></div>
     <div class="card"><h2>Flags</h2><dl>
-      <dt><span class="dot danger"></span>Red (30 points)</dt><dd>Live mint or freeze authority, honeypot, liquidity under $10k, 20+ buys with zero sells, top 10 holders over 50%; on chain also a permanent delegate, frozen-by-default accounts or a pausable token.</dd>
-      <dt><span class="dot warn"></span>Amber (10 points)</dt><dd>Liquidity under $50k, 24h volume over 20× liquidity, top 10 over 30%, 3+ top-20 holders shared with other radar tokens, developer over 5%, under 100 holders, GeckoTerminal score under 30, sells 3× buys, a ±50% hour, a pool under 1 hour old, transfer fees or hooks.</dd>
+      <dt><span class="dot danger"></span>Red (30 points)</dt><dd>Live mint or freeze authority, honeypot, liquidity under $10k, 20+ buys with zero sells, top 10 holders over 50% (pools and program accounts excluded); on chain also a permanent delegate, frozen-by-default accounts or a pausable token.</dd>
+      <dt><span class="dot warn"></span>Amber (10 points)</dt><dd>Liquidity under $50k, 24h volume over 20× liquidity, top 10 over 30%, 3+ top-20 holders (ordinary wallets with 0.1% or more) shared with other radar tokens, developer over 5%, under 100 holders, GeckoTerminal score under 30, sells 3× buys, a ±50% hour, a pool under 1 hour old, transfer fees or hooks.</dd>
       <dt>Risk score</dt><dd>The points add up to 100 at most: 60+ is high, 25–59 medium, below 25 low. Blue flags are context and add nothing.</dd>
+      <dt>Tokenized stocks</dt><dd>Regulated tokenized stocks (CoinGecko category "Tokenized Stocks", or a "- Backpack Securities" name) keep mint, freeze, pause and permanent-delegate powers and issuer custody on purpose. Lowtide shows those facts as grey context and leaves these tokens out of the high-risk count; market flags such as thin liquidity still apply.</dd>
       <dt>Exit liquidity</dt><dd>The cost of selling into the pools, estimated as a constant-product pool with half of the liquidity on each side: loss = value / (liquidity / 2 + value).</dd>
     </dl></div>
   </div>${attribution()}`

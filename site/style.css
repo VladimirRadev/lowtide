@@ -76,6 +76,7 @@ tbody tr:hover { background: #10272f; }
 .badge.high { background: #f8717126; color: var(--danger); }
 .badge.medium { background: #fbbf2426; color: var(--warn); }
 .badge.low { background: #4ade8022; color: var(--ok); }
+.badge.stock { background: #8ba6b022; color: var(--muted); font-weight: 600; margin-left: 6px; }
 .tier { font-size: 12px; color: var(--muted); display: block; }
 .tier.thin { color: var(--danger); } .tier.shallow { color: var(--warn); }
 
