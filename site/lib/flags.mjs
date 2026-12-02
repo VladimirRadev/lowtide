@@ -11,6 +11,13 @@ export function liquidityTier(liq) {
   return liq < 10_000 ? 'thin' : liq < 50_000 ? 'shallow' : liq < 250_000 ? 'medium' : 'deep'
 }
 
+// Share of supply held by the 10 largest holders that are not pools: from the top-holder list when the
+// job has it (pools removed), else CoinGecko's distribution figure (which counts pool vaults too).
+export function top10Of(t) {
+  if (t.top_holders?.length) return t.top_holders.slice(0, 10).reduce((s, h) => s + h.pct, 0)
+  return t.info?.dist?.top10 ?? null
+}
+
 // t: a radar row from buildTokens(); info: parseTokenInfo() output or null; now: ms
 export function tokenFlags(t, info, now) {
   const f = []
@@ -24,14 +31,16 @@ export function tokenFlags(t, info, now) {
   else if (liq != null && liq < 50_000) add('shallow', 'warn', `Liquidity is ${usd(liq)}: selling $2k costs about ${pct(exitLoss(2000, liq))} of the value`)
   if (t.vol24 && liq && t.vol24 / liq > 20) add('churn', 'warn', `24h volume is ${Math.round(t.vol24 / liq)}x the liquidity: hype spike or wash trading`)
 
-  const top10 = info?.dist?.top10
-  if (top10 != null && top10 > 50) add('top10', 'danger', `The 10 largest holders own ${top10.toFixed(1)}% of the supply`)
-  else if (top10 != null && top10 > 30) add('top10', 'warn', `The 10 largest holders own ${top10.toFixed(1)}% of the supply`)
+  const top10 = t.top_holders?.length ? top10Of(t) : info?.dist?.top10
+  const who = t.top_holders?.length ? 'The 10 largest holders (pools excluded)' : 'The 10 largest holders'
+  if (top10 != null && top10 > 50) add('top10', 'danger', `${who} own ${top10.toFixed(1)}% of the supply`)
+  else if (top10 != null && top10 > 30) add('top10', 'warn', `${who} own ${top10.toFixed(1)}% of the supply`)
   if (info?.dev_pct != null && info.dev_pct > 5) add('dev', 'warn', `The developer wallet still holds ${info.dev_pct.toFixed(1)}%`)
   if (info?.holders != null && info.holders < 100) add('holders', 'warn', `Only ${info.holders} holders`)
   if (info && info.gt_score != null && info.gt_score < 30) add('gtscore', 'warn', `GeckoTerminal trust score is ${Math.round(info.gt_score)}/100`)
   if (info && info.gt_score == null) add('gtscore', 'info', 'No GeckoTerminal trust score yet')
 
+  if (t.overlap?.wallets >= 3) add('cluster', 'warn', `${t.overlap.wallets} of its top 20 holders are also top holders of ${t.overlap.linked.length} other radar tokens; together they hold ${t.overlap.pct.toFixed(1)}%`)
   if (t.buys24 >= 20 && t.sells24 === 0) add('nosells', 'danger', `${t.buys24} buys and 0 sells in 24h: selling may be blocked`)
   else if (t.sells24 >= 30 && t.sells24 > 3 * Math.max(t.buys24, 1)) add('selloff', 'warn', `Sells outnumber buys ${Math.round(t.sells24 / Math.max(t.buys24, 1))} to 1 over 24h`)
   if (t.chg1h != null && Math.abs(t.chg1h) >= 50) add('spike', 'warn', `Price moved ${t.chg1h > 0 ? '+' : ''}${Math.round(t.chg1h)}% in 1 hour`)
@@ -42,6 +51,24 @@ export function tokenFlags(t, info, now) {
   if (!t.cg_id && !info?.cg_id) add('unlisted', 'info', 'Not listed on CoinGecko yet: on-chain data only')
   if (!info) add('pending', 'info', 'Token details not loaded yet (next refresh)')
   return f
+}
+
+// Wallets that sit among the top 20 holders of at least 3 radar tokens at once (shared whales,
+// often the same snipers, bundlers or market makers across a wave of launches). Sets t.overlap.
+export function holderOverlap(tokens, minTokens = 3) {
+  const byWallet = new Map()
+  for (const t of tokens) for (const h of t.top_holders ?? []) {
+    if (!byWallet.has(h.address)) byWallet.set(h.address, [])
+    byWallet.get(h.address).push(t.address)
+  }
+  const wallets = [...byWallet].filter(([, ts]) => ts.length >= minTokens).map(([address, ts]) => ({ address, tokens: ts }))
+  const shared = new Set(wallets.map((w) => w.address))
+  for (const t of tokens) {
+    const mine = (t.top_holders ?? []).filter((h) => shared.has(h.address))
+    const linked = new Set(mine.flatMap((h) => byWallet.get(h.address)).filter((a) => a !== t.address))
+    t.overlap = { wallets: mine.length, pct: mine.reduce((s, h) => s + h.pct, 0), linked: [...linked] }
+  }
+  return wallets.sort((a, b) => b.tokens.length - a.tokens.length)
 }
 
 export function riskScore(flags) {
@@ -80,12 +107,13 @@ export function summarize(tokens) {
     medium: tokens.filter((t) => t.risk.level === 'medium').length,
     flagged_share: share(tokens, (t) => t.flags.some((f) => f.level !== 'info')),
     mint_live_share: share(withInfo, (t) => t.info.mint_authority === true),
-    top10_over_50_share: share(withInfo.filter((t) => t.info.dist), (t) => t.info.dist.top10 > 50),
+    top10_over_50_share: share(tokens.filter((t) => top10Of(t) != null), (t) => top10Of(t) > 50),
     thin_share: share(tokens, (t) => (t.liq_usd ?? 0) < 10_000),
     unlisted_share: share(tokens, (t) => !t.cg_id && !t.info?.cg_id),
     median_liq: liqs.length ? liqs[Math.floor(liqs.length / 2)] : null,
     vol24: tokens.reduce((s, t) => s + (t.vol24 ?? 0), 0),
     top_flag: topFlag ? { id: topFlag[0], count: topFlag[1] } : null,
+    cluster_share: share(tokens.filter((t) => t.top_holders), (t) => t.overlap?.wallets >= 3),
     by_dex: Object.values(byDex).sort((a, b) => b.n - a.n),
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parsePools, parseTokenInfo, parseOhlcv, buildTokens, MAJORS } from '../site/lib/parse.mjs'
+import { parsePools, parseTokenInfo, parseOhlcv, parseTopHolders, buildTokens, MAJORS } from '../site/lib/parse.mjs'
 
 const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url)))
 
@@ -56,4 +56,14 @@ test('buildTokens groups pools per token, drops majors, keeps the deepest pool',
   // the pool appears in two lists; it is counted once in the liquidity sum
   const once = [...new Map(pools.filter((p) => p.base.address === c.address).map((p) => [p.pool, p.reserve_usd])).values()].reduce((a, b) => a + b, 0)
   assert.equal(c.liq_usd, once)
+})
+
+test('parseTopHolders keeps the 20 largest non-pool holders', () => {
+  const h = parseTopHolders(fx('top_holders'), ['Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr'])
+  assert.equal(h.length, 20)
+  assert.ok(!h.some((x) => x.address === 'Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr'))
+  assert.equal(h[0].address, 'BxSyCeHn7v6JUzRrLonRf2QjVv8TQvHTUa8jfD3VqewA')
+  assert.ok(h.every((x, i) => i === 0 || x.pct <= h[i - 1].pct))
+  assert.equal(parseTopHolders(fx('top_holders')).length, 20) // the "LP" label alone also drops the pool
+  assert.ok(!parseTopHolders(fx('top_holders')).some((x) => x.address === 'Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr'))
 })

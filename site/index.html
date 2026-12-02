@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lowtide: long-tail Solana token radar</title>
+  <meta name="description" content="A radar for long-tail Solana tokens: CoinGecko on-chain data, plain risk and liquidity flags, live on-chain verification and a read-only wallet check.">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/"><img src="assets/icon.svg" alt="" width="26" height="26"> Lowtide</a>
+    <nav>
+      <a href="#/" data-nav="radar">Radar</a>
+      <a href="#/wallet" data-nav="wallet">Check my wallet</a>
+      <a href="#/about" data-nav="about">How it works</a>
+    </nav>
+    <span class="updated" id="updated"></span>
+  </header>
+  <main id="view"><p class="muted">Loading the radar…</p></main>
+  <footer>
+    Read-only: Lowtide never asks for a signature and never moves funds. Flags describe data, not advice.
+    Built for the Long Tail hackathon (Superteam Earn × CoinGecko API), December 2026.
+  </footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

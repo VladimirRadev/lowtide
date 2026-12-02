@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags } from '../site/lib/flags.mjs'
+import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags, holderOverlap, top10Of } from '../site/lib/flags.mjs'
 import { parseTokenInfo } from '../site/lib/parse.mjs'
 
 const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url)))
@@ -73,4 +73,28 @@ test('chainFlags reads authorities, risky extensions and disagreements with Coin
   assert.deepEqual(ids(f), ['mint', 'ext-permanentDelegate', 'ext-transferFeeConfig', 'top10', 'mismatch-mint'])
   assert.match(f[2].text, /2\.50%/)
   assert.deepEqual(chainFlags({ mintAuthority: null, freezeAuthority: null, extensions: [] }, { top10ExLp: 12 }, null), [])
+})
+
+test('holderOverlap finds wallets shared by 3+ tokens and flags the tokens they sit in', () => {
+  const W = (n) => `Wallet${n}`.padEnd(44, '1')
+  const mk = (address, holders) => ({ ...base, address, top_holders: holders.map((n) => ({ address: W(n), pct: 2 })) })
+  const tokens = [mk('A', [1, 2, 3, 9]), mk('B', [1, 2, 3]), mk('C', [1, 2, 3, 4]), mk('D', [4, 5]), { ...base, address: 'E', top_holders: null }]
+  const wallets = holderOverlap(tokens)
+  assert.deepEqual(wallets.map((w) => w.address).sort(), [W(1), W(2), W(3)])
+  assert.deepEqual(tokens[0].overlap, { wallets: 3, pct: 6, linked: ['B', 'C'] })
+  assert.equal(tokens[3].overlap.wallets, 0) // wallet 4 is in only two tokens
+  const f = tokenFlags(tokens[0], null, NOW).find((x) => x.id === 'cluster')
+  assert.equal(f.level, 'warn')
+  assert.match(f.text, /3 of its top 20 holders are also top holders of 2 other radar tokens; together they hold 6\.0%/)
+  assert.equal(tokenFlags(tokens[3], null, NOW).find((x) => x.id === 'cluster'), undefined)
+})
+
+test('top-10 concentration prefers the pool-free holder list over the raw distribution', () => {
+  const holders = Array.from({ length: 12 }, (_, i) => ({ address: 'h' + i, pct: 3 }))
+  assert.equal(top10Of({ top_holders: holders, info: { dist: { top10: 99 } } }), 30)
+  assert.equal(top10Of({ top_holders: null, info: { dist: { top10: 64 } } }), 64)
+  assert.equal(top10Of({}), null)
+  const f = tokenFlags({ ...base, top_holders: holders.map((h) => ({ ...h, pct: 6 })) }, { dist: { top10: 20 } }, NOW).find((x) => x.id === 'top10')
+  assert.equal(f.level, 'danger')
+  assert.match(f.text, /pools excluded\) own 60\.0%/)
 })

@@ -117,3 +117,12 @@ export function buildTokens(pools) {
     }
   })
 }
+
+// /onchain/networks/solana/tokens/{address}/top_holders?holders=40 -> the 20 largest holders that are not pools
+export function parseTopHolders(resp, poolAddresses = []) {
+  const pools = new Set(poolAddresses)
+  return (resp?.data?.attributes?.holders ?? [])
+    .filter((h) => !pools.has(h.address) && !/^(LP|Pool Authority)$/i.test(h.label ?? ''))
+    .slice(0, 20)
+    .map((h) => ({ address: h.address, pct: Math.round(Number(h.percentage) * 100) / 100 }))
+}
