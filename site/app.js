@@ -124,7 +124,7 @@ function renderTable() {
       <td>${t.info?.holders?.toLocaleString('en-US') ?? '<span class="muted">n/a</span>'}</td>
       <td>${top10Of(t) != null ? top10Of(t).toFixed(0) + '%' : '<span class="muted">n/a</span>'}</td>
       <td>${t.info?.gt_score != null ? Math.round(t.info.gt_score) : '<span class="muted">n/a</span>'}</td>
-      <td class="flagcell">${loud.slice(0, 2).map((f) => `<span class="dot ${f.level}"></span>${esc(FLAG_NAMES[f.id] ?? f.id)}`).join(' &nbsp; ')}${loud.length > 2 ? ` &nbsp;+${loud.length - 2}` : ''}${loud.length ? '' : '<span class="ok">clean</span>'}</td>
+      <td class="flagcell">${loud.slice(0, 2).map((f) => `<span class="dot ${f.level}"></span>${esc(FLAG_NAMES[f.id] ?? f.id)}`).join(' &nbsp; ')}${loud.length > 2 ? ` &nbsp;+${loud.length - 2}` : ''}${loud.length ? '' : t.tokenized ? BYDESIGN : '<span class="ok">clean</span>'}</td>
     </tr>`
   }).join('') || '<tr><td colspan="11" class="left muted">No tokens match these filters.</td></tr>'
 }
@@ -179,6 +179,7 @@ async function tokenView(mint) {
   drawChart(mint)
 }
 
+const BYDESIGN = '<span class="muted">issuer powers by design (tokenized stock)</span>'
 const STOCK = ' <span class="badge stock" title="Regulated tokenized stock: issuer powers are by design">tokenized stock</span>'
 const kpi = (label, val) => `<div class="kpi"><span>${label}</span><b>${val}</b></div>`
 const lossCell = (v, liq) => { const l = exitLoss(v, liq); return `<span class="${l > 0.1 ? 'bad' : l > 0.02 ? 'amber' : 'ok'}">−${(l * 100).toFixed(l < 0.1 ? 2 : 1)}% (${usd(v * l)})</span>` }
@@ -313,11 +314,11 @@ async function runWallet(addr) {
         <div class="card stat"><div class="big warn">${stuck.length}</div><p>positions would lose more than 5% to price impact if sold at once.</p></div>
       </div>
       ${rows.length ? `<div class="tablewrap holdings" style="margin-top:14px"><table><thead><tr><th>Token</th><th>Amount</th><th>Value</th><th>Risk</th><th>Selling it all costs</th><th>Share of pool</th><th>Main flags</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr data-mint="${esc(r.t.address)}"><td><div class="tok">${tokImg(r.t)}<div><b>${esc(r.t.symbol)}</b><small>${esc(r.t.name)}</small></div></div></td>
+        ${rows.map((r) => `<tr data-mint="${esc(r.t.address)}"><td><div class="tok">${tokImg(r.t)}<div><b>${esc(r.t.symbol)}</b>${r.t.tokenized ? STOCK : ''}<small>${esc(r.t.name)}</small></div></div></td>
           <td>${r.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}</td><td>${usd(r.value)}</td>
           <td><span class="badge ${r.t.risk.level}">${r.t.risk.level} ${r.t.risk.score}</span></td>
           <td>${lossCell(r.value, r.t.liq_usd)}</td><td>${r.poolShare != null ? (r.poolShare * 100).toFixed(2) + '%' : 'n/a'}</td>
-          <td class="flagcell">${r.t.flags.filter((f) => f.level !== 'info').slice(0, 2).map((f) => `<span class="dot ${f.level}"></span>${esc(f.text)}`).join('<br>') || '<span class="ok">clean</span>'}</td></tr>`).join('')}
+          <td class="flagcell">${r.t.flags.filter((f) => f.level !== 'info').slice(0, 2).map((f) => `<span class="dot ${f.level}"></span>${esc(f.text)}`).join('<br>') || (r.t.tokenized ? BYDESIGN : '<span class="ok">clean</span>')}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted" style="margin-top:14px">None of the current radar tokens are in this wallet.</p>'}
       ${attribution()}
       <p class="small muted">Checked through the wallet's associated token accounts (classic SPL Token and Token-2022) on ${new URL(RPC.accounts).host}. Values use CoinGecko on-chain prices from the last data refresh.</p>`
