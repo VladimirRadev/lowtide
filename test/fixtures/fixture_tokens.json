@@ -1,0 +1,59 @@
+{
+ "FUNNY": {
+  "address": "7Z8UL3kQ2VgEp4yHPkrK18hVwr2iNbm54K5n2z5EfVVv",
+  "pools": [
+   "DDpmU4nBPQ9M6iWB2wDhSuo4W2eRU6aCYckmznJEFAyR"
+  ]
+ },
+ "BUFFETT": {
+  "address": "9HYeQmBQ6CaPKyMCa19wcxNpyyULsurSqpLUHZ6JHR6P",
+  "pools": [
+   "D4zA8CBgN5TvPpp8p5vwZouCH6ozjMFZaCheQGnCkqbd"
+  ]
+ },
+ "XTEN": {
+  "address": "82B14d4Wt3UpA7nFf5weMcUCNHkwDFt1Dhz1SZS95mYp",
+  "pools": [
+   "4tm9bBHZQ6ZxhsYu8dQ45DCFqSw67eJpYuBpaJALJnBL"
+  ]
+ },
+ "GROKAI": {
+  "address": "G2q5nM1gmYepWBm9hMU1zaoaqYW6zhDNgMdhTWM2yhU4",
+  "pools": [
+   "HwcKsd6Rs5JQMw6GrLSY9eEntgBuUnsWARjpfpr8oqUW"
+  ]
+ },
+ "BUFFET": {
+  "address": "Hk4oEyDLMYNnJNvpNEiEtYzxWXKEuadUUVpEPLjzfPEn",
+  "pools": [
+   "7ubHeKYycMAPennvz9HQwjrNxzcQr8Khz3SxHdih5G1X"
+  ]
+ },
+ "OKKZ": {
+  "address": "HyPQP5EususxT8VnjXNnssx5KpKCj4a8c6KEMhPE1Xdr",
+  "pools": [
+   "DuWVW1vG6SuMC8AfLMMkfnku3W1CRDHF6nQHr4tghrgm"
+  ]
+ },
+ "NEAR": {
+  "address": "2nLtbkA9ogNVLTww7kzXt7S4y5vVnczoU3mU6TSN87ik",
+  "pools": [
+   "DevrYDVeGFHRtxaP518qRqrSF6XZRyt4bdbPAERSc57R"
+  ]
+ },
+ "REY": {
+  "address": "Hp8bTcqtbukHHhJgDKCnMfBhzoC1AbxbUxKryLgdbKKG",
+  "pools": [
+   "4LFyybBDWL7DWLU3K99dTjPEx7Pf5j82PxWc3QWENZp9"
+  ]
+ },
+ "ANT": {
+  "address": "ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe",
+  "pools": [
+   "4v6geaGFiFfQP9HbrxSLdwFKsda8V7jr99ADYq9NtJV1",
+   "3p56hq3LRGtzREyEqfr7RxTt9v4UHiTezY6YLpw4kM3E",
+   "FJs4LN9SpSUW5gdePMbBitncsLfh7ZvE7r4XaVUQ7LXt",
+   "QAuuVfhgscPGHmC2RegqEkV1ZCjfDatvmDbdyBtYbUA"
+  ]
+ }
+}

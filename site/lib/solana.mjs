@@ -100,9 +100,19 @@ export function parseMint(value) {
   }
 }
 
-// Pool vault owners that are not the pool address itself (shared AMM authorities).
-// shortcut: only Raydium AMM v4 and CPMM are listed; add other DEX authorities when they show up unlabelled.
-const AMM_AUTHORITIES = new Set(['5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL'])
+// Pool vault owners that are not the pool address itself: shared AMM authorities. The one list used by the
+// data job (parse.mjs) and by the chain check (concentration below). Each is a PDA of the DEX program, checked
+// on 2 Dec 2026 against the official source and re-derived from its seed (test/review.test.mjs).
+// shortcut: Raydium and Meteora DAMM v2 only; other DEX vaults are still caught by the off-curve rule.
+export const POOL_AUTHORITIES = new Set([
+  '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', // Raydium AMM v4, seed "amm authority" (raydium-sdk-V2 poolLpAuthority)
+  '3uaZBfHPfmpAHW7dsimC1SnyR61X4bJqQZKWmRSCXJxv', // Raydium AMM, also in raydium-sdk-V2 poolLpAuthority
+  'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL', // Raydium CPMM, seed "vault_and_lp_mint_auth_seed" (CREATE_CPMM_POOL_AUTH)
+  'HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC', // Meteora DAMM v2, seed "pool_authority" (Meteora docs, damm-v2)
+])
+
+// True for an ordinary wallet key; false for a program-derived (program-owned) address or an invalid one.
+export const onCurve = (address) => { try { return isOnCurve(b58decode(address)) } catch { return false } }
 
 // largest: getTokenLargestAccounts value; accounts: getMultipleAccounts value for the same addresses;
 // poolAddresses: the token's pools from CoinGecko, so pool vaults are not counted as whales.
@@ -111,7 +121,8 @@ export function concentration(largest, accounts, supply, poolAddresses = []) {
   const byOwner = new Map()
   largest.forEach((a, i) => {
     const owner = accounts[i]?.data?.parsed?.info?.owner ?? a.address
-    const row = byOwner.get(owner) ?? { owner, amount: 0n, accounts: 0, isPool: pools.has(owner) || AMM_AUTHORITIES.has(owner) }
+    const isPool = pools.has(owner) || POOL_AUTHORITIES.has(owner)
+    const row = byOwner.get(owner) ?? { owner, amount: 0n, accounts: 0, isPool, isProgram: !isPool && !onCurve(owner) }
     row.amount += BigInt(a.amount)
     row.accounts++
     byOwner.set(owner, row)
@@ -119,7 +130,8 @@ export function concentration(largest, accounts, supply, poolAddresses = []) {
   const pctOf = (x) => (supply > 0n ? Number((x * 1_000_000n) / supply) / 10_000 : 0)
   const rows = [...byOwner.values()].sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0)).map((r) => ({ ...r, pct: pctOf(r.amount) }))
   const sum = (rs) => rs.reduce((s, r) => s + r.pct, 0)
-  return { rows, top10: sum(rows.slice(0, 10)), top10ExLp: sum(rows.filter((r) => !r.isPool).slice(0, 10)), poolPct: sum(rows.filter((r) => r.isPool)) }
+  // pools and other program-owned accounts are left out, the same rule the data job applies to CoinGecko's list
+  return { rows, top10: sum(rows.slice(0, 10)), top10ExLp: sum(rows.filter((r) => !r.isPool && !r.isProgram).slice(0, 10)), poolPct: sum(rows.filter((r) => r.isPool)), programPct: sum(rows.filter((r) => r.isProgram)) }
 }
 
 // ---------- live reads ----------
@@ -137,7 +149,8 @@ export async function verifyToken(mintAddress, poolAddresses) {
   } catch (e) {
     concError = /too big/i.test(e.message) ? 'Too many holder accounts for a free RPC node to rank; the CoinGecko figure applies' : e.message
   }
-  return { mint, conc, concError, slot: acct.context?.slot ?? null }
+  const epoch = (await rpc(RPC.accounts, 'getEpochInfo', []).catch(() => null))?.epoch ?? null // picks the active transfer fee
+  return { mint, conc, concError, epoch, slot: acct.context?.slot ?? null }
 }
 
 // Finds which radar tokens a wallet holds by reading the wallet's associated token accounts

@@ -1,7 +1,14 @@
 // Plain risk and liquidity rules. Shared by the data job (CoinGecko data) and the browser (live chain data).
 // Every flag is one readable sentence built from a number the user can check.
 
+import { onCurve } from './solana.mjs'
+
 export const WEIGHT = { danger: 30, warn: 10, info: 0 }
+
+// Regulated tokenized stocks (xStocks, Backpack Securities) keep issuer powers on purpose: shown as context, not risk.
+export const isTokenizedStock = (t, info) =>
+  (info?.categories ?? []).some((c) => /tokeni[sz]ed stocks?/i.test(c)) || / - Backpack Securities$/.test(t?.name ?? '')
+const BY_DESIGN = 'by design for a regulated tokenized stock'
 
 export const usd = (v) =>
   v == null ? 'n/a' : '$' + (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : v.toFixed(v >= 1 ? 0 : 2))
@@ -11,36 +18,39 @@ export function liquidityTier(liq) {
   return liq < 10_000 ? 'thin' : liq < 50_000 ? 'shallow' : liq < 250_000 ? 'medium' : 'deep'
 }
 
-// Share of supply held by the 10 largest holders that are not pools: from the top-holder list when the
-// job has it (pools removed), else CoinGecko's distribution figure (which counts pool vaults too).
+// Share of supply held by the 10 largest ordinary wallets (pools and program accounts removed), from the
+// top-holder list. null until the job has that list: CoinGecko's distribution figure counts pools too.
 export function top10Of(t) {
-  if (t.top_holders?.length) return t.top_holders.slice(0, 10).reduce((s, h) => s + h.pct, 0)
-  return t.info?.dist?.top10 ?? null
+  return t.top_holders?.length ? t.top_holders.slice(0, 10).reduce((s, h) => s + h.pct, 0) : null
 }
 
 // t: a radar row from buildTokens(); info: parseTokenInfo() output or null; now: ms
 export function tokenFlags(t, info, now) {
   const f = []
   const add = (id, level, text) => f.push({ id, level, text })
+  const stock = isTokenizedStock(t, info)
   if (info?.honeypot === true) add('honeypot', 'danger', 'Flagged as a honeypot: buyers may not be able to sell')
-  if (info?.mint_authority === true) add('mint', 'danger', 'Mint authority is live: the supply can still be increased')
-  if (info?.freeze_authority === true) add('freeze', 'danger', 'Freeze authority is live: holder accounts can be frozen')
+  if (info?.mint_authority === true) stock ? add('mint', 'info', `Mint authority is live: ${BY_DESIGN} (the issuer mints and redeems)`) : add('mint', 'danger', 'Mint authority is live: the supply can still be increased')
+  if (info?.freeze_authority === true) stock ? add('freeze', 'info', `Freeze authority is live: ${BY_DESIGN}`) : add('freeze', 'danger', 'Freeze authority is live: holder accounts can be frozen')
 
   const liq = t.liq_usd
   if (liq != null && liq < 10_000) add('thin', 'danger', `Liquidity is only ${usd(liq)}: selling $500 costs about ${pct(exitLoss(500, liq))} of the value`)
   else if (liq != null && liq < 50_000) add('shallow', 'warn', `Liquidity is ${usd(liq)}: selling $2k costs about ${pct(exitLoss(2000, liq))} of the value`)
   if (t.vol24 && liq && t.vol24 / liq > 20) add('churn', 'warn', `24h volume is ${Math.round(t.vol24 / liq)}x the liquidity: hype spike or wash trading`)
 
-  const top10 = t.top_holders?.length ? top10Of(t) : info?.dist?.top10
-  const who = t.top_holders?.length ? 'The 10 largest holders (pools excluded)' : 'The 10 largest holders'
-  if (top10 != null && top10 > 50) add('top10', 'danger', `${who} own ${top10.toFixed(1)}% of the supply`)
+  const top10 = top10Of(t)
+  const who = 'The 10 largest holders (pools and program accounts excluded)'
+  if (top10 != null && top10 > 30 && stock) add('top10', 'info', `${who} own ${top10.toFixed(1)}%: ${BY_DESIGN} (issuer and custody accounts)`)
+  else if (top10 != null && top10 > 50) add('top10', 'danger', `${who} own ${top10.toFixed(1)}% of the supply`)
   else if (top10 != null && top10 > 30) add('top10', 'warn', `${who} own ${top10.toFixed(1)}% of the supply`)
+  else if (top10 == null && info?.dist?.top10 > 30) add('top10', 'info', `CoinGecko's top-10 share, pools included: ${info.dist.top10.toFixed(1)}% (the pools-excluded figure comes with the next holder refresh)`)
   if (info?.dev_pct != null && info.dev_pct > 5) add('dev', 'warn', `The developer wallet still holds ${info.dev_pct.toFixed(1)}%`)
   if (info?.holders != null && info.holders < 100) add('holders', 'warn', `Only ${info.holders} holders`)
   if (info && info.gt_score != null && info.gt_score < 30) add('gtscore', 'warn', `GeckoTerminal trust score is ${Math.round(info.gt_score)}/100`)
   if (info && info.gt_score == null) add('gtscore', 'info', 'No GeckoTerminal trust score yet')
 
-  if (t.overlap?.wallets >= 3) add('cluster', 'warn', `${t.overlap.wallets} of its top 20 holders are also top holders of ${t.overlap.linked.length} other radar tokens; together they hold ${t.overlap.pct.toFixed(1)}%`)
+  const shared = `${t.overlap?.wallets} of its top 20 holders are also top holders of ${t.overlap?.linked.length} other radar tokens; together they hold ${t.overlap?.pct.toFixed(1)}%`
+  if (t.overlap?.wallets >= 3) stock ? add('cluster', 'info', `${shared}: ${BY_DESIGN} (shared custody accounts)`) : add('cluster', 'warn', shared)
   if (t.buys24 >= 20 && t.sells24 === 0) add('nosells', 'danger', `${t.buys24} buys and 0 sells in 24h: selling may be blocked`)
   else if (t.sells24 >= 30 && t.sells24 > 3 * Math.max(t.buys24, 1)) add('selloff', 'warn', `Sells outnumber buys ${Math.round(t.sells24 / Math.max(t.buys24, 1))} to 1 over 24h`)
   if (t.chg1h != null && Math.abs(t.chg1h) >= 50) add('spike', 'warn', `Price moved ${t.chg1h > 0 ? '+' : ''}${Math.round(t.chg1h)}% in 1 hour`)
@@ -55,16 +65,19 @@ export function tokenFlags(t, info, now) {
 
 // Wallets that sit among the top 20 holders of at least 3 radar tokens at once (shared whales,
 // often the same snipers, bundlers or market makers across a wave of launches). Sets t.overlap.
+// Only ordinary wallets (on the ed25519 curve) holding at least 0.1% count: program accounts such as pump.fun
+// vaults and dust holders sit in every launch and say nothing about who owns it.
 export function holderOverlap(tokens, minTokens = 3) {
+  const real = (t) => (t.top_holders ?? []).filter((h) => h.pct >= 0.1 && onCurve(h.address))
   const byWallet = new Map()
-  for (const t of tokens) for (const h of t.top_holders ?? []) {
+  for (const t of tokens) for (const h of real(t)) {
     if (!byWallet.has(h.address)) byWallet.set(h.address, [])
     byWallet.get(h.address).push(t.address)
   }
   const wallets = [...byWallet].filter(([, ts]) => ts.length >= minTokens).map(([address, ts]) => ({ address, tokens: ts }))
   const shared = new Set(wallets.map((w) => w.address))
   for (const t of tokens) {
-    const mine = (t.top_holders ?? []).filter((h) => shared.has(h.address))
+    const mine = real(t).filter((h) => shared.has(h.address))
     const linked = new Set(mine.flatMap((h) => byWallet.get(h.address)).filter((a) => a !== t.address))
     t.overlap = { wallets: mine.length, pct: mine.reduce((s, h) => s + h.pct, 0), linked: [...linked] }
   }
@@ -98,15 +111,16 @@ export function summarize(tokens) {
     const d = (byDex[t.dex ?? 'unknown'] ??= { dex: t.dex ?? 'unknown', n: 0, high: 0, liq: 0 })
     d.n++
     d.liq += t.liq_usd ?? 0
-    if (t.risk.level === 'high') d.high++
+    if (t.risk.level === 'high' && !t.tokenized) d.high++
   }
   const liqs = tokens.map((t) => t.liq_usd ?? 0).sort((a, b) => a - b)
   return {
     tokens: tokens.length,
-    high: tokens.filter((t) => t.risk.level === 'high').length,
-    medium: tokens.filter((t) => t.risk.level === 'medium').length,
+    high: tokens.filter((t) => t.risk.level === 'high' && !t.tokenized).length,
+    medium: tokens.filter((t) => t.risk.level === 'medium' && !t.tokenized).length,
+    tokenized: tokens.filter((t) => t.tokenized).length,
     flagged_share: share(tokens, (t) => t.flags.some((f) => f.level !== 'info')),
-    mint_live_share: share(withInfo, (t) => t.info.mint_authority === true),
+    mint_live_share: share(withInfo.filter((t) => !t.tokenized), (t) => t.info.mint_authority === true),
     top10_over_50_share: share(tokens.filter((t) => top10Of(t) != null), (t) => top10Of(t) > 50),
     thin_share: share(tokens, (t) => (t.liq_usd ?? 0) < 10_000),
     unlisted_share: share(tokens, (t) => !t.cg_id && !t.info?.cg_id),
@@ -119,19 +133,24 @@ export function summarize(tokens) {
 }
 
 // Flags from the live chain read (see lib/solana.mjs), compared with what CoinGecko reported.
-// mint: parseMint() output; conc: concentration() output; info: parseTokenInfo() output or null
-export function chainFlags(mint, conc, info) {
+// mint: parseMint() output; conc: concentration() output; info: parseTokenInfo() output or null;
+// epoch: current epoch (picks the active transfer fee); tokenized: issuer powers are context, not risk
+export function chainFlags(mint, conc, info, { epoch = null, tokenized = false } = {}) {
   const f = []
   const add = (id, level, text) => f.push({ id, level, text })
-  if (mint.mintAuthority) add('mint', 'danger', `Mint authority is live on chain: ${short(mint.mintAuthority)} can create new tokens`)
-  if (mint.freezeAuthority) add('freeze', 'danger', `Freeze authority is live on chain: ${short(mint.freezeAuthority)} can freeze holder accounts`)
+  const issuer = (id, level, text) => (tokenized ? add(id, 'info', `${text}: ${BY_DESIGN}`) : add(id, level, text))
+  if (mint.mintAuthority) issuer('mint', 'danger', `Mint authority is live on chain: ${short(mint.mintAuthority)} can create new tokens`)
+  if (mint.freezeAuthority) issuer('freeze', 'danger', `Freeze authority is live on chain: ${short(mint.freezeAuthority)} can freeze holder accounts`)
   for (const e of mint.extensions) {
     const rule = RISKY_EXTENSIONS[e.name]
-    if (rule && rule.when(e.state)) add('ext-' + e.name, rule.level, rule.text(e.state))
+    if (!rule || !rule.when(e.state, epoch)) continue
+    ;(rule.issuer ? issuer : add)('ext-' + e.name, rule.level, rule.text(e.state, epoch))
   }
   if (conc) {
-    if (conc.top10ExLp > 50) add('top10', 'danger', `On chain, the 10 largest non-pool owners hold ${conc.top10ExLp.toFixed(1)}%`)
-    else if (conc.top10ExLp > 30) add('top10', 'warn', `On chain, the 10 largest non-pool owners hold ${conc.top10ExLp.toFixed(1)}%`)
+    const text = `On chain, the 10 largest owners (pools and program accounts excluded) hold ${conc.top10ExLp.toFixed(1)}%`
+    if (conc.top10ExLp > 30 && tokenized) add('top10', 'info', `${text}: ${BY_DESIGN}`)
+    else if (conc.top10ExLp > 50) add('top10', 'danger', text)
+    else if (conc.top10ExLp > 30) add('top10', 'warn', text)
   }
   if (info) {
     if (info.mint_authority != null && info.mint_authority !== !!mint.mintAuthority)
@@ -144,17 +163,23 @@ export function chainFlags(mint, conc, info) {
 
 const short = (a) => a.slice(0, 4) + '…' + a.slice(-4)
 
+// Token-2022 transfer fee in force: the newer fee applies from its epoch on, the older one before it.
+const activeFeeBps = (s, epoch) =>
+  (epoch != null && s?.newerTransferFee && epoch < s.newerTransferFee.epoch ? s.olderTransferFee : s?.newerTransferFee)?.transferFeeBasisPoints ?? 0
+
 // Token-2022 extensions that let someone other than the holder control the holder's tokens.
+// issuer: true marks powers a regulated tokenized-stock issuer keeps on purpose.
 const RISKY_EXTENSIONS = {
-  permanentDelegate: { level: 'danger', when: (s) => !!s?.delegate, text: (s) => `Permanent delegate ${short(s.delegate)} can move or burn anyone's tokens` },
-  transferHook: { level: 'warn', when: (s) => !!s?.programId, text: (s) => `Every transfer runs program ${short(s.programId)}, which can block sells` },
+  permanentDelegate: { level: 'danger', issuer: true, when: (s) => !!s?.delegate, text: (s) => `Permanent delegate ${short(s.delegate)} can move or burn anyone's tokens` },
+  transferHook: { level: 'warn', issuer: true, when: (s) => !!s?.programId, text: (s) => `Every transfer runs program ${short(s.programId)}, which can block sells` },
   transferFeeConfig: {
     level: 'warn',
-    when: (s) => (s?.newerTransferFee?.transferFeeBasisPoints ?? 0) > 0 || (s?.olderTransferFee?.transferFeeBasisPoints ?? 0) > 0,
-    text: (s) => `Transfer fee of ${((s.newerTransferFee?.transferFeeBasisPoints ?? 0) / 100).toFixed(2)}% on every transfer`,
+    when: (s, epoch) => activeFeeBps(s, epoch) > 0,
+    text: (s, epoch) => `Transfer fee of ${(activeFeeBps(s, epoch) / 100).toFixed(2)}% on every transfer`,
   },
   nonTransferable: { level: 'danger', when: () => true, text: () => 'Token is non-transferable' },
-  defaultAccountState: { level: 'danger', when: (s) => s?.accountState === 'frozen', text: () => 'New holder accounts start frozen' },
-  pausableConfig: { level: 'danger', when: (s) => !!s?.authority, text: (s) => `Transfers can be paused by ${short(s.authority)}` },
-  mintCloseAuthority: { level: 'warn', when: (s) => !!s?.closeAuthority, text: (s) => `Mint can be closed by ${short(s.closeAuthority)}` },
+  defaultAccountState: { level: 'danger', issuer: true, when: (s) => s?.accountState === 'frozen', text: () => 'New holder accounts start frozen' },
+  pausableConfig: { level: 'danger', issuer: true, when: (s) => !!s?.authority, text: (s) => `Transfers can be paused by ${short(s.authority)}` },
+  mintCloseAuthority: { level: 'warn', issuer: true, when: (s) => !!s?.closeAuthority, text: (s) => `Mint can be closed by ${short(s.closeAuthority)}` },
 }
+

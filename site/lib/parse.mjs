@@ -1,5 +1,6 @@
 // Parsers for CoinGecko on-chain (GeckoTerminal) API responses.
 // Shared by the data job (scripts/collect.mjs) and the tests; the browser only reads their output.
+import { POOL_AUTHORITIES, onCurve } from './solana.mjs'
 
 const num = (v) => (v == null || v === '' ? null : Number(v))
 const yesNo = (v) => (v === 'yes' ? true : v === 'no' ? false : null)
@@ -59,7 +60,8 @@ export function parseTokenInfo(resp) {
     gt_details: a.gt_score_details ?? null,
     gt_verified: !!a.gt_verified,
     holders: a.holders?.count ?? null,
-    dist: d ? { top10: num(d.top_10), t11_20: num(d['11_20']), t21_40: num(d['21_40']), rest: num(d.rest) } : null,
+    // CoinGecko answers 0 everywhere when it has no real distribution (seen for tokenized stocks): that is n/a, not 0%
+    dist: d && (num(d.top_10) || num(d['11_20']) || num(d['21_40'])) ? { top10: num(d.top_10), t11_20: num(d['11_20']), t21_40: num(d['21_40']), rest: num(d.rest) } : null,
     mint_authority: yesNo(a.mint_authority),
     freeze_authority: yesNo(a.freeze_authority),
     honeypot: yesNo(a.is_honeypot),
@@ -118,11 +120,18 @@ export function buildTokens(pools) {
   })
 }
 
-// /onchain/networks/solana/tokens/{address}/top_holders?holders=40 -> the 20 largest holders that are not pools
+// /onchain/networks/solana/tokens/{address}/top_holders?holders=40 -> the 20 largest holders that are ordinary
+// wallets: pools, pool authorities and other program-owned (off-curve) accounts are dropped.
 export function parseTopHolders(resp, poolAddresses = []) {
   const pools = new Set(poolAddresses)
-  return (resp?.data?.attributes?.holders ?? [])
+  const list = (resp?.data?.attributes?.holders ?? [])
     .filter((h) => !pools.has(h.address) && !/^(LP|Pool Authority)$/i.test(h.label ?? ''))
-    .slice(0, 20)
     .map((h) => ({ address: h.address, pct: Math.round(Number(h.percentage) * 100) / 100 }))
+  return keepWallets(list)
+}
+
+// Also applied to holder lists carried over from an earlier run.
+export function keepWallets(list) {
+  const kept = list.filter((h) => !POOL_AUTHORITIES.has(h.address) && onCurve(h.address)).slice(0, 20)
+  return kept.some((h) => h.pct > 0) ? kept : [] // all zeros means CoinGecko has no shares for this token
 }
