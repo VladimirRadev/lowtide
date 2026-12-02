@@ -179,6 +179,11 @@ async function tokenView(mint) {
   drawChart(mint)
 }
 
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const verdict = (flags) => {
+  const loud = flags.filter((f) => f.level !== 'info').length, notes = flags.length - loud
+  return [loud ? plural(loud, 'flag') : 'clean', notes ? plural(notes, 'context note') : ''].filter(Boolean).join(' · ')
+}
 const BYDESIGN = '<span class="muted">issuer powers by design (tokenized stock)</span>'
 const STOCK = ' <span class="badge stock" title="Regulated tokenized stock: issuer powers are by design">tokenized stock</span>'
 const kpi = (label, val) => `<div class="kpi"><span>${label}</span><b>${val}</b></div>`
@@ -250,7 +255,7 @@ async function runVerify(t) {
       <tr><td>Top 10 holders<br><span class="small muted">pools and program accounts excluded</span></td><td>${top10Of(t) != null ? top10Of(t).toFixed(1) + '%' : '<span class="muted">n/a</span>'}</td><td>${conc ? `${conc.top10ExLp.toFixed(1)}%<br><span class="small muted">${conc.top10.toFixed(1)}% with them; pool vaults hold ${conc.poolPct.toFixed(1)}%, other program accounts ${conc.programPct.toFixed(1)}%</span>` : `<span class="amber">${esc(concError)}</span>`}</td></tr>
     </tbody></table>
     ${conc ? `<details style="margin-top:8px"><summary class="small">Largest owners on chain</summary><table class="small"><tbody>${conc.rows.slice(0, 10).map((r) => `<tr><td class="mono"><a href="https://solscan.io/account/${esc(r.owner)}" target="_blank" rel="noopener">${esc(short(r.owner))}</a>${r.isPool ? ' <span class="badge low">pool</span>' : r.isProgram ? ' <span class="badge low">program</span>' : ''}</td><td>${r.pct.toFixed(2)}%</td><td class="muted">${r.accounts} account${r.accounts > 1 ? 's' : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
-    <h2 style="margin-top:14px">Chain verdict: <span class="badge ${riskScore(flags).level}">${flags.length ? flags.length + ' flag' + (flags.length > 1 ? 's' : '') : 'clean'}</span></h2>
+    <h2 style="margin-top:14px">Chain verdict: <span class="badge ${riskScore(flags).level}">${verdict(flags)}</span></h2>
     ${flagList(flags)}
     <p class="small muted">Read at slot ${slot?.toLocaleString('en-US') ?? 'n/a'} through ${new URL(RPC.accounts).host} and ${new URL(RPC.largest).host}.</p>`
     btn.textContent = 'Verify again'
