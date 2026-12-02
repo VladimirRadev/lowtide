@@ -3,13 +3,14 @@
 // risk flags and writes static JSON into site/data/ for the web app. Runs in GitHub Actions on a
 // cron, so the API key stays a secret and never reaches the browser.
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { parsePools, parseTokenInfo, parseOhlcv, parseTopHolders, buildTokens } from '../site/lib/parse.mjs'
-import { tokenFlags, riskScore, liquidityTier, summarize, holderOverlap } from '../site/lib/flags.mjs'
+import { pathToFileURL } from 'node:url'
+import { parsePools, parseTokenInfo, parseOhlcv, parseTopHolders, keepWallets, buildTokens } from '../site/lib/parse.mjs'
+import { tokenFlags, riskScore, liquidityTier, summarize, holderOverlap, isTokenizedStock } from '../site/lib/flags.mjs'
 
 const KEY = process.env.COINGECKO_API_KEY
 if (!KEY) { console.error('COINGECKO_API_KEY is not set (see .env.example)'); process.exit(1) }
-const API = 'https://pro-api.coingecko.com/api/v3'
-const OUT = new URL('../site/data/', import.meta.url)
+const API = process.env.COINGECKO_API_BASE ?? 'https://pro-api.coingecko.com/api/v3' // overridden only by the tests
+const OUT = process.env.OUT_DIR ? pathToFileURL(process.env.OUT_DIR.replace(/\/?$/, '/')) : new URL('../site/data/', import.meta.url)
 const PREV = process.env.PREV_BASE ? new URL('data/', process.env.PREV_BASE.replace(/\/?$/, '/')) : OUT
 
 // Call budget per run (see README "Call budget"): 7 list calls + at most INFO_CAP + HOLDERS_CAP + OHLCV_CAP.
@@ -39,13 +40,17 @@ async function cg(path) {
   }
 }
 
+// The previous run's output. Missing (404, first deploy) gives null; any other failure stops the run, so a
+// broken read never publishes a site that silently lost its token details and charts.
 async function readPrev(name) {
-  try {
-    const u = new URL(name, PREV)
-    if (u.protocol === 'file:') return JSON.parse(await readFile(u, 'utf8'))
-    const r = await fetch(u)
-    return r.ok ? await r.json() : null
-  } catch { return null }
+  const u = new URL(name, PREV)
+  if (u.protocol === 'file:') {
+    try { return JSON.parse(await readFile(u, 'utf8')) } catch (e) { if (e.code === 'ENOENT') return null; throw e }
+  }
+  const r = await fetch(u)
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`HTTP ${r.status} reading the previous ${name}`)
+  return r.json()
 }
 
 // Runs fn over items with a small concurrency, well under the 500 calls/minute limit.
@@ -59,15 +64,18 @@ const errors = []
 const prev = await readPrev('radar.json')
 const prevByMint = new Map((prev?.tokens ?? []).map((t) => [t.address, t]))
 
-const lists = await Promise.all(LISTS.map(([src, path]) => cg(path).then((r) => parsePools(r, src)).catch((e) => (errors.push(e.message), []))))
+// Every list must arrive: a partial radar would drop tokens and skew the headline numbers, so a failed
+// list fails the run and GitHub Pages keeps serving the last complete one.
+const lists = await Promise.all(LISTS.map(([src, path]) => cg(path).then((r) => parsePools(r, src))))
 const tokens = buildTokens(lists.flat())
-if (!tokens.length) { console.error('no pools returned:', errors.join('; ')); process.exit(1) }
+if (!tokens.length) throw new Error('the CoinGecko lists returned no pools')
 
 // Token details (trust score, holders, authorities): reuse the last copy for 2 hours, refresh the
 // oldest first, and fetch at most INFO_CAP per run. Tokens from the long-tail and trending lists go first.
 for (const t of tokens) {
   const p = prevByMint.get(t.address)
   for (const k of ['info', 'info_at', 'top_holders', 'holders_at']) t[k] = p?.[k] ?? null
+  if (t.top_holders) t.top_holders = keepWallets(t.top_holders) // lists saved by an older run may hold program accounts
 }
 const rank = (t) => (t.sources.includes('new') && t.sources.length === 1 ? 1 : 0)
 const due = (at, ttl, cap) => tokens
@@ -92,18 +100,21 @@ await pool(holdersQueue, 4, async (t) => {
   } catch (e) { errors.push(e.message) }
 })
 
-// Hourly candles of the deepest pool for the token page: reuse for 1 hour, at most OHLCV_CAP per run.
+// Hourly candles of the deepest pool for the token page. The previous chart is always carried forward;
+// it is replaced only by a successful refresh (after 1 hour, or when the deepest pool changed), at most OHLCV_CAP per run.
 await mkdir(new URL('c/', OUT), { recursive: true })
-const stale = []
+const chartPool = new Map()
 await pool(tokens, 8, async (t) => {
-  const p = prevByMint.get(t.address)
-  if (p?.ohlcv_at && p.pool === t.pool && now - Date.parse(p.ohlcv_at) < OHLCV_TTL) {
-    const c = await readPrev(`c/${t.address}.json`)
-    if (c) { t.ohlcv_at = p.ohlcv_at; if (PREV !== OUT) await writeJson(`c/${t.address}.json`, c); return }
-  }
-  stale.push(t)
+  if (!prevByMint.get(t.address)?.ohlcv_at) return
+  const c = await readPrev(`c/${t.address}.json`)
+  if (!c) return
+  t.ohlcv_at = c.ohlcv_at
+  chartPool.set(t.address, c.pool)
+  if (PREV.href !== OUT.href) await writeJson(`c/${t.address}.json`, c)
 })
-stale.sort((a, b) => (b.vol24 ?? 0) - (a.vol24 ?? 0))
+const stale = tokens
+  .filter((t) => !t.ohlcv_at || chartPool.get(t.address) !== t.pool || now - Date.parse(t.ohlcv_at) >= OHLCV_TTL)
+  .sort((a, b) => (b.vol24 ?? 0) - (a.vol24 ?? 0))
 await pool(stale.slice(0, OHLCV_CAP), 4, async (t) => {
   try {
     const candles = parseOhlcv(await cg(`/onchain/networks/solana/pools/${t.pool}/ohlcv/hour?aggregate=1&limit=168&currency=usd`))
@@ -115,6 +126,7 @@ await pool(stale.slice(0, OHLCV_CAP), 4, async (t) => {
 const clusters = holderOverlap(tokens)
 const symbolOf = new Map(tokens.map((t) => [t.address, t.symbol]))
 for (const t of tokens) {
+  t.tokenized = isTokenizedStock(t, t.info)
   t.flags = tokenFlags(t, t.info, now)
   t.risk = riskScore(t.flags)
   t.tier = liquidityTier(t.liq_usd)
