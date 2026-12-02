@@ -5,7 +5,7 @@
   "description": "A radar for long-tail Solana tokens: CoinGecko on-chain data, plain risk flags, live on-chain verification.",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.9" },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "collect": "node --env-file-if-exists=.env scripts/collect.mjs",
