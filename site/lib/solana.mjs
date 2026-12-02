@@ -134,7 +134,9 @@ export async function verifyToken(mintAddress, poolAddresses) {
     for (let i = 0; i < largest.length; i += 10)
       accounts.push(...(await rpc(RPC.accounts, 'getMultipleAccounts', [largest.slice(i, i + 10).map((a) => a.address), { encoding: 'jsonParsed' }])).value)
     conc = concentration(largest, accounts, mint.supply, poolAddresses)
-  } catch (e) { concError = e.message }
+  } catch (e) {
+    concError = /too big/i.test(e.message) ? 'Too many holder accounts for a free RPC node to rank; the CoinGecko figure applies' : e.message
+  }
   return { mint, conc, concError, slot: acct.context?.slot ?? null }
 }
 
