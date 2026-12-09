@@ -1,10 +1,12 @@
-# Refreshes the radar data from the CoinGecko API every 15 minutes and publishes site/ to GitHub Pages.
+# Refreshes the radar data from the CoinGecko API about every 15 minutes and publishes site/ to GitHub Pages.
 # Needs: the repository secret COINGECKO_API_KEY, and Settings > Pages > Source = "GitHub Actions".
+# GitHub started the cron below only 2-3 times a day on this repository (4-9 Dec), so each run also starts
+# the next one itself (job `next`); the cron only restarts that chain if it ever stops.
 name: radar
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *' # every 15 min, off the :00 rush when GitHub delays scheduled runs
+    - cron: '7,37 * * * *' # safety net only: GitHub delays or skips scheduled runs under load
   workflow_dispatch:
   push:
     branches: [main]
@@ -14,6 +16,8 @@ permissions:
   pages: write
   id-token: write
 
+# One run active and at most one pending: a cron or push run that queues while the chain waits replaces the
+# pending run instead of starting a second chain.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -47,3 +51,23 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  next:
+    # Waits 14 minutes after the deploy, then dispatches this workflow again (a workflow_dispatch made with
+    # GITHUB_TOKEN does start a new run). Runs after a failed build too, so one CoinGecko outage does not end it.
+    needs: deploy
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next refresh in 14 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the hackathon API key ends on 31 Dec 2026: stop the chain after that day
+          if [ "$(date -u +%Y%m%d)" -gt 20261231 ]; then echo "API key period over, chain stopped"; exit 0; fi
+          sleep 840
+          gh workflow run radar.yml --ref main
