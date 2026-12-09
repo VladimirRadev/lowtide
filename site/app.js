@@ -163,7 +163,7 @@ const FLAG_NAMES = {
 // ---------- token page ----------
 async function tokenView(mint) {
   const t = state.byMint.get(mint)
-  if (!t) { $view.innerHTML = `<p>This token is not on the current radar. <a href="#/">Back to the radar</a></p>`; return }
+  if (!t) return offRadarView(mint)
   const i = t.info
   const links = [
     `<a href="https://www.geckoterminal.com/solana/pools/${esc(t.pool)}" target="_blank" rel="noopener">Pool on GeckoTerminal</a>`,
@@ -209,6 +209,19 @@ async function tokenView(mint) {
   drawChart(mint)
 }
 
+// A shared link can outlive the token's place on the radar: the live checks still work without CoinGecko data.
+function offRadarView(mint) {
+  const t = { address: mint, symbol: short(mint), pools: [], info: null, top_holders: null, price_usd: null, liq_usd: null, tokenized: false }
+  $view.innerHTML = `<p><a href="#/">← Radar</a></p>
+    <h1 class="mono" style="font-size:20px">${esc(mint)}</h1>
+    <p class="lead">This token is not on the current radar: its pools left the $5k–$3M liquidity band, stopped trading, or never entered it. The live checks below still read Solana and Jupiter now. <a href="https://solscan.io/token/${esc(mint)}" target="_blank" rel="noopener">Solscan</a> · <a href="https://www.geckoterminal.com/solana/tokens/${esc(mint)}" target="_blank" rel="noopener">GeckoTerminal</a></p>
+    <div class="grid cols2">
+      <div class="card verify" id="verify"><h2>Verify on chain</h2><button class="primary" id="vbtn">Verify on chain</button><div id="vout"></div></div>
+      <div class="card"><h2>Can it be sold right now?</h2><div id="jup" class="jup small muted">Asking Jupiter for a live sell quote…</div></div>
+    </div>`
+  document.getElementById('vbtn').onclick = () => runVerify(t)
+  liveQuote(t, 1000)
+}
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 const tokenText = (t) => {
   const loud = t.flags.filter((f) => f.level !== 'info').slice(0, 2).map((f) => f.text.split(/[:;.]/)[0])
@@ -224,8 +237,8 @@ async function liveQuote(t, v) {
     const q = await sellQuote(t.address, v, t.price_usd)
     if (!document.body.contains(box)) return
     const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-    if (q.ok) box.innerHTML = `<b>Live quote from Jupiter, ${when}:</b> selling ${usd(v)} returns <b class="${q.loss > 0.1 ? 'bad' : q.loss > 0.02 ? 'amber' : 'ok'}">${usd(q.out)}</b> in SOL, ${(q.loss * 100).toFixed(q.loss < 0.1 ? 2 : 1)}% less${q.via.length ? ` (route: ${esc(q.via.join(', '))})` : ''}. The estimate above uses CoinGecko's pool liquidity.`
-    else if (q.reason === 'no route') box.innerHTML = `<b class="bad">Jupiter finds no route to sell this token right now (${when})</b>${q.liq != null ? `: it counts ${usd(q.liq)} of liquidity` : ''}${q.chg24 != null && q.chg24 <= -90 ? `, price ${Math.round(q.chg24)}% in 24h` : ''}. CoinGecko's pool data from ${ago(state.radar.generated_at)} ago shows ${usd(t.liq_usd)}; when the two disagree, the sell route is what counts.`
+    if (q.ok) box.innerHTML = `<b>Live quote from Jupiter, ${when}:</b> selling ${usd(v)} returns <b class="${q.loss > 0.1 ? 'bad' : q.loss > 0.02 ? 'amber' : 'ok'}">${usd(q.out)}</b> in SOL, ${(q.loss * 100).toFixed(q.loss < 0.1 ? 2 : 1)}% less${q.via.length ? ` (route: ${esc(q.via.join(', '))})` : ''}.${t.liq_usd != null ? " The estimate above uses CoinGecko's pool liquidity." : ''}`
+    else if (q.reason === 'no route') box.innerHTML = `<b class="bad">Jupiter finds no route to sell this token right now (${when})</b>${q.liq != null ? `: it counts ${usd(q.liq)} of liquidity` : ''}${q.chg24 != null && q.chg24 <= -90 ? `, price ${Math.round(q.chg24)}% in 24h` : ''}${t.liq_usd != null ? `. CoinGecko's pool data from ${ago(state.radar.generated_at)} ago shows ${usd(t.liq_usd)}; when the two disagree, the sell route is what counts` : ''}.`
     else box.textContent = `No live quote from Jupiter: ${q.reason}.`
   } catch (e) { if (document.body.contains(box)) box.textContent = `No live quote from Jupiter: ${e.message}.` }
 }
