@@ -58,6 +58,10 @@ export function tokenFlags(t, info, now) {
   const ageH = t.pool_created_at ? (now - Date.parse(t.pool_created_at)) / 3.6e6 : null
   if (ageH != null && ageH < 1) add('age', 'warn', `Pool is ${Math.max(1, Math.round(ageH * 60))} minutes old`)
   else if (ageH != null && ageH < 24) add('age', 'info', `Pool is ${Math.round(ageH)} hours old`)
+  const tw = t.twins
+  const gap = Date.parse(t.pool_created_at) - Date.parse(tw?.first_at)
+  if (tw?.rank > 0) add('copycat', 'warn', `${plural(tw.n, 'other radar token')} use${tw.n === 1 ? 's' : ''} the ticker ${t.symbol}; the oldest pool among them opened ${gap >= 0 ? span(gap) + ' earlier' : 'first'} (mint ${short(tw.first)}). Check the mint address, not the name`)
+  else if (tw) add('copycat', 'info', `Oldest of ${tw.n + 1} radar tokens with the ticker ${t.symbol}: ${plural(tw.n, 'later token')} use${tw.n === 1 ? 's' : ''} the same ticker`)
   if (!t.cg_id && !info?.cg_id) add('unlisted', 'info', 'Not listed on CoinGecko yet: on-chain data only')
   if (!info) add('pending', 'info', 'Token details not loaded yet (next refresh)')
   return f
@@ -84,6 +88,22 @@ export function holderOverlap(tokens, minTokens = 3) {
   return wallets.sort((a, b) => b.tokens.length - a.tokens.length)
 }
 
+// Copycat tickers: different mints on the radar that use the same ticker (case and a leading "$" ignored),
+// the usual sign of a ticker being re-launched to catch buyers who search by name. Sets t.twins on every
+// member (rank 0 = oldest pool) and returns the groups, biggest first, each ordered from oldest to newest pool.
+export function tickerTwins(tokens) {
+  const by = new Map()
+  for (const t of tokens) {
+    const k = (t.symbol ?? '').trim().replace(/^\$/, '').toLowerCase()
+    if (k) by.set(k, [...(by.get(k) ?? []), t])
+  }
+  const at = (t) => Date.parse(t.pool_created_at) || Infinity
+  const groups = [...by.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => at(a) - at(b)))
+  for (const t of tokens) t.twins = null
+  for (const g of groups) g.forEach((t, rank) => { t.twins = { n: g.length - 1, rank, first: g[0].address, first_at: g[0].pool_created_at } })
+  return groups.sort((a, b) => b.length - a.length || b.reduce((s, t) => s + (t.liq_usd ?? 0), 0) - a.reduce((s, t) => s + (t.liq_usd ?? 0), 0))
+}
+
 export function riskScore(flags) {
   const score = Math.min(100, flags.reduce((s, x) => s + WEIGHT[x.level], 0))
   return { score, level: score >= 60 ? 'high' : score >= 25 ? 'medium' : 'low' }
@@ -98,6 +118,9 @@ export function exitLoss(v, liq) {
 }
 
 const pct = (x) => (x * 100).toFixed(x < 0.1 ? 1 : 0) + '%'
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+// a time span in plain words: "40 minutes", "5 hours", "3 days"
+export const span = (ms) => { const m = Math.max(0, ms) / 60000; return m < 120 ? plural(Math.round(m), 'minute') : m < 2880 ? plural(Math.round(m / 60), 'hour') : plural(Math.round(m / 1440), 'day') }
 
 // Headline numbers for the radar page, from the rows the job just built.
 export function summarize(tokens) {
@@ -128,6 +151,7 @@ export function summarize(tokens) {
     vol24: tokens.reduce((s, t) => s + (t.vol24 ?? 0), 0),
     top_flag: topFlag ? { id: topFlag[0], count: topFlag[1] } : null,
     cluster_share: share(tokens.filter((t) => t.top_holders), (t) => t.overlap?.wallets >= 3),
+    copycat_share: share(tokens, (t) => t.twins),
     by_dex: Object.values(byDex).sort((a, b) => b.n - a.n),
   }
 }

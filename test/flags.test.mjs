@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags, holderOverlap, top10Of } from '../site/lib/flags.mjs'
+import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags, holderOverlap, top10Of, tickerTwins } from '../site/lib/flags.mjs'
 import { onCurve } from '../site/lib/solana.mjs'
 import { parseTokenInfo } from '../site/lib/parse.mjs'
 
@@ -100,4 +100,20 @@ test('top-10 concentration prefers the pool-free holder list over the raw distri
   const f = tokenFlags({ ...base, top_holders: holders.map((h) => ({ ...h, pct: 6 })) }, { dist: { top10: 20 } }, NOW).find((x) => x.id === 'top10')
   assert.equal(f.level, 'danger')
   assert.match(f.text, /pools and program accounts excluded\) own 60\.0%/)
+})
+
+test('copycat tickers: same ticker on different mints, oldest pool first', () => {
+  const mk = (address, symbol, at) => ({ ...base, address, symbol, pool_created_at: at })
+  const toks = [mk('A', 'QC', '2026-12-01T10:00:00Z'), mk('B', '$qc', '2026-12-01T10:40:00Z'), mk('C', 'QC ', '2026-12-01T09:00:00Z'), mk('D', 'OTHER', '2026-12-01T09:00:00Z')]
+  const groups = tickerTwins(toks)
+  assert.equal(groups.length, 1)
+  assert.deepEqual(groups[0].map((t) => t.address), ['C', 'A', 'B'])
+  assert.equal(toks[3].twins, null)
+  const oldest = tokenFlags(toks[2], null, NOW).find((x) => x.id === 'copycat')
+  assert.equal(oldest.level, 'info')
+  const late = tokenFlags(toks[1], null, NOW).find((x) => x.id === 'copycat')
+  assert.equal(late.level, 'warn')
+  assert.match(late.text, /2 other radar tokens use the ticker \$qc; the oldest pool among them opened 100 minutes earlier/)
+  for (const t of toks) { t.flags = tokenFlags(t, null, NOW); t.risk = riskScore(t.flags) }
+  assert.equal(summarize(toks).copycat_share, 0.75)
 })

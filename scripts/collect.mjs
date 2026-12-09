@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { parsePools, parseTokenInfo, parseOhlcv, parseTopHolders, keepWallets, buildTokens } from '../site/lib/parse.mjs'
-import { tokenFlags, riskScore, liquidityTier, summarize, holderOverlap, isTokenizedStock } from '../site/lib/flags.mjs'
+import { tokenFlags, riskScore, liquidityTier, summarize, holderOverlap, isTokenizedStock, tickerTwins } from '../site/lib/flags.mjs'
 
 const KEY = process.env.COINGECKO_API_KEY
 if (!KEY) { console.error('COINGECKO_API_KEY is not set (see .env.example)'); process.exit(1) }
@@ -124,6 +124,7 @@ await pool(stale.slice(0, OHLCV_CAP), 4, async (t) => {
 })
 
 const clusters = holderOverlap(tokens)
+const twins = tickerTwins(tokens)
 const symbolOf = new Map(tokens.map((t) => [t.address, t.symbol]))
 for (const t of tokens) {
   t.tokenized = isTokenizedStock(t, t.info)
@@ -139,7 +140,12 @@ try {
   usage = { used: k.current_total_monthly_calls, limit: k.monthly_call_credit }
 } catch (e) { errors.push(e.message) }
 
-const summary = { ...summarize(tokens), clusters: clusters.slice(0, 12).map((w) => ({ address: w.address, n: w.tokens.length, symbols: w.tokens.map((a) => symbolOf.get(a)) })) }
+const summary = {
+  ...summarize(tokens),
+  clusters: clusters.slice(0, 12).map((w) => ({ address: w.address, n: w.tokens.length, symbols: w.tokens.map((a) => symbolOf.get(a)) })),
+  copycats: twins.slice(0, 12).map((g) => ({ symbol: g[0].symbol, names: [...new Set(g.map((t) => t.name))], n: g.length, first_at: g[0].pool_created_at, last_at: g.at(-1).pool_created_at, liq: g.reduce((s, t) => s + (t.liq_usd ?? 0), 0), mints: g.map((t) => t.address) })),
+  copycat_groups: twins.length,
+}
 const radar = { generated_at: new Date(now).toISOString(), calls_this_run: calls, usage, errors: [...new Set(errors)].slice(0, 10), summary, tokens }
 const text = JSON.stringify(radar)
 if (text.includes(KEY)) throw new Error('refusing to write output that contains the API key')
