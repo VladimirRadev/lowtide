@@ -120,3 +120,10 @@ tbody tr:hover { background: #10272f; }
 
 .card table td { padding: 6px 8px; }
 .card table td.flagcell { min-width: 0; }
+
+.src { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); opacity: .8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.report b { color: var(--text, #e3eef2); }
+.share { white-space: nowrap; }
+.jup { margin: 6px 0 10px; line-height: 1.45; }
+#twins tr { cursor: pointer; }
+#twins tr:hover td { background: rgba(125, 211, 252, .06); }

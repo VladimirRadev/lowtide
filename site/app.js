@@ -1,7 +1,7 @@
 // Lowtide web app: a static page that reads data/radar.json (built by the data job from the
 // CoinGecko API) and reads Solana mainnet live for the on-chain checks. Read-only throughout.
-import { usd, exitLoss, chainFlags, riskScore, top10Of } from './lib/flags.mjs'
-import { isAddress, verifyToken, walletHoldings, RPC } from './lib/solana.mjs'
+import { usd, exitLoss, chainFlags, riskScore, top10Of, span } from './lib/flags.mjs'
+import { isAddress, verifyToken, walletHoldings, sellQuote } from './lib/solana.mjs'
 
 const $view = document.getElementById('view')
 const state = { radar: null, tab: 'all', risk: 'all', minLiq: 0, q: '', sort: 'vol24', dir: -1 }
@@ -21,6 +21,9 @@ const ago = (iso) => {
 const short = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`
 const tokImg = (t) => (safeImg(t.image) ? `<img src="${safeImg(t.image)}" alt="" loading="lazy">` : '<span class="tokimg"></span>')
 const attribution = () => `<div class="attr"><span>Data powered by</span><a href="https://www.coingecko.com/en/api?utm_source=lowtide&utm_medium=referral" target="_blank" rel="noopener"><img src="assets/coingecko-api-logo-white.svg" alt="Coingecko API"></a><span>Powered by Coingecko API (on-chain data from GeckoTerminal).</span></div>`
+const xIntent = (text, url) => `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`
+// names the CoinGecko endpoints behind a panel, so the reader sees where each number comes from
+const src = (endpoints) => `<p class="src">CoinGecko API: ${esc(endpoints)}</p>`
 const flagList = (flags) => (flags.length ? `<ul class="flags">${flags.map((f) => `<li class="${f.level}">${esc(f.text)}</li>`).join('')}</ul>` : '<p class="ok">No flags: nothing in the data looks unusual.</p>')
 
 async function loadRadar() {
@@ -29,7 +32,7 @@ async function loadRadar() {
   state.radar = await r.json()
   state.byMint = new Map(state.radar.tokens.map((t) => [t.address, t]))
   const u = state.radar.usage
-  document.getElementById('updated').innerHTML = `CoinGecko data refreshed ${ago(state.radar.generated_at)} ago · every 15 min${u ? ` · ${u.used.toLocaleString('en-US')} of ${u.limit.toLocaleString('en-US')} API calls used this month` : ''}`
+  document.getElementById('updated').innerHTML = `CoinGecko data refreshed ${ago(state.radar.generated_at)} ago · about every 15 min${u ? ` · ${u.used.toLocaleString('en-US')} of ${u.limit.toLocaleString('en-US')} API calls used this month` : ''}`
 }
 
 // ---------- router ----------
@@ -55,23 +58,27 @@ setInterval(async () => { if (!location.hash.startsWith('#/t/') && !location.has
 // ---------- radar ----------
 function radarView() {
   const s = state.radar.summary
-  const dexMax = Math.max(...s.by_dex.map((d) => d.n))
   $view.innerHTML = `
     <h1>The long tail of Solana, with the risks spelled out</h1>
-    <p class="lead">${s.tokens} long-tail Solana tokens from CoinGecko's on-chain data: pools between $5k and $3M of liquidity, new pools that already have real liquidity, and the trending pools. Together they traded ${usd(s.vol24)} in the last 24 hours; the median token has ${usd(s.median_liq)} of pool liquidity. Each row carries plain flags, and every token can be checked live on chain.</p>
+    <p class="lead report">${report(s)}</p>
+    <p class="small muted">${s.tokens} long-tail Solana tokens from CoinGecko's on-chain data: pools between $5k and $3M of liquidity, new pools that already have real liquidity, and the trending pools. Together they traded ${usd(s.vol24)} in the last 24 hours; the median token has ${usd(s.median_liq)} of pool liquidity. Every token can be checked live on chain. <a class="share" href="${xIntent(reportText(s), location.origin + location.pathname)}" target="_blank" rel="noopener">Share this on X</a></p>
     <div class="grid cols4">
       <div class="card stat"><div class="big danger">${share(s.flagged_share)}</div><p>of radar tokens carry at least one red or amber flag. The most common: ${esc(FLAG_NAMES[s.top_flag?.id] ?? 'none')} (${s.top_flag?.count ?? 0} tokens).</p></div>
+      <div class="card stat"><div class="big warn">${share(s.copycat_share ?? 0)}</div><p>share their ticker with another radar token (${s.copycat_groups ?? 0} tickers used more than once). Search by mint address, not by name.</p></div>
       <div class="card stat"><div class="big warn">${share(s.top10_over_50_share)}</div><p>of the tokens with holder data have 10 ordinary wallets (pools and program accounts excluded) holding more than half of the supply.</p></div>
-      <div class="card stat"><div class="big danger">${share(s.mint_live_share)}</div><p>of the checked tokens still have a live mint authority: someone can print more (tokenized stocks left out: their issuers keep it by design).</p></div>
       <div class="card stat"><div class="big info">${share(s.unlisted_share)}</div><p>are not listed on CoinGecko yet. Only on-chain data covers them: this is the long tail.</p></div>
     </div>
+    ${src('megafilter (by volume and by creation time), trending_pools, tokens/{address}/info, tokens/{address}/top_holders')}
     <div class="grid cols2" style="margin-top:14px">
-      <div class="card"><h2>Shared whales: the same wallets across many tokens</h2>
-        <p class="muted small" style="margin-top:-6px">Ordinary wallets that hold at least 0.1% of three or more radar tokens at once (CoinGecko top-holder data; pools and program-owned accounts left out). ${share(s.cluster_share ?? 0)} of the tokens with holder data share 3 or more such holders with other radar tokens. Click one to check what it holds.</p>
-        ${(s.clusters ?? []).length ? `<table class="small"><tbody>${s.clusters.slice(0, 6).map((w) => `<tr><td class="left mono"><a href="#/wallet/${esc(w.address)}">${esc(short(w.address))}</a></td><td>${w.n} tokens</td><td class="flagcell">${esc(w.symbols.slice(0, 6).join(', '))}${w.n > 6 ? '…' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No ordinary wallet holds 0.1%+ of three or more radar tokens right now.</p>'}
+      <div class="card"><h2>Copycat tickers: one name, many mints</h2>
+        <p class="muted small" style="margin-top:-6px">Different tokens on the radar that use the same ticker, oldest pool first. A buyer who searches by name can land on any of them. Click one to list them all.</p>
+        ${(s.copycats ?? []).length ? `<table class="small"><tbody id="twins">${s.copycats.slice(0, 6).map((g) => `<tr data-q="${esc(g.symbol)}"><td class="left"><b>${esc(g.symbol)}</b> ×${g.n}</td><td class="flagcell">${esc(g.names.slice(0, 2).join(' / '))}</td><td>${g.first_at && g.last_at ? (g.n === 2 ? `${span(Date.parse(g.last_at) - Date.parse(g.first_at))} apart` : `within ${span(Date.parse(g.last_at) - Date.parse(g.first_at))}`) : ''}</td><td>${usd(g.liq)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No ticker is used by two radar tokens right now.</p>'}
+        ${src('megafilter + trending_pools: token symbol, name and pool creation time')}
       </div>
-      <div class="card"><h2>Where the risk sits, by DEX</h2>
-        <div class="dexbars">${s.by_dex.slice(0, 7).map((d) => `<span>${esc(d.dex)}</span><div class="bar"><span style="width:${(d.high / dexMax) * 100}%;background:var(--danger)"></span><span style="width:${((d.n - d.high) / dexMax) * 100}%;background:var(--accent);opacity:.55"></span></div><span class="muted">${d.n} tokens · ${share(d.high / d.n)} high risk</span>`).join('')}</div>
+      <div class="card"><h2>Shared whales: the same wallets across many tokens</h2>
+        <p class="muted small" style="margin-top:-6px">Ordinary wallets that hold at least 0.1% of three or more radar tokens at once (pools and program-owned accounts left out): the same sniper, bundler or market maker across a wave of launches.${s.cluster_share ? ` ${share(s.cluster_share)} of the tokens with holder data share 3 or more such holders with other radar tokens.` : ''} Click one to check what it holds.</p>
+        ${(s.clusters ?? []).length ? `<table class="small"><tbody>${s.clusters.slice(0, 6).map((w) => `<tr><td class="left mono"><a href="#/wallet/${esc(w.address)}">${esc(short(w.address))}</a></td><td>${w.n} tokens</td><td class="flagcell">${esc(w.symbols.slice(0, 6).join(', '))}${w.n > 6 ? '…' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No ordinary wallet holds 0.1%+ of three or more radar tokens right now.</p>'}
+        ${src('tokens/{address}/top_holders?holders=40')}
       </div>
     </div>
     <div class="controls">
@@ -93,7 +100,25 @@ function radarView() {
   document.getElementById('q').oninput = (e) => { state.q = e.target.value; renderTable() }
   for (const th of document.querySelectorAll('th[data-sort]')) th.onclick = () => { const k = th.dataset.sort; state.dir = state.sort === k ? -state.dir : -1; state.sort = k; renderTable() }
   document.getElementById('rows').onclick = (e) => { const tr = e.target.closest('tr[data-mint]'); if (tr) location.hash = `#/t/${tr.dataset.mint}` }
+  const tw = document.getElementById('twins')
+  if (tw) tw.onclick = (e) => { const tr = e.target.closest('tr[data-q]'); if (!tr) return; state.q = tr.dataset.q; state.tab = 'all'; radarView(); document.querySelector('.controls').scrollIntoView({ behavior: 'smooth' }) }
   renderTable()
+}
+
+// The radar's headline, rebuilt from every data refresh: the copycat finding first, then the flag shares.
+function reportParts(s) {
+  const g = s.copycats?.[0]
+  const twins = s.copycat_share ? `${Math.round(s.copycat_share * s.tokens)} of ${s.tokens} long-tail Solana tokens (${share(s.copycat_share)}) share their ticker with another token on the radar` : ''
+  const big = g ? `"${g.names[0]}" (${g.symbol}) exists ${g.n} times${g.first_at && g.last_at ? `, all launched within ${span(Date.parse(g.last_at) - Date.parse(g.first_at))}` : ''}` : ''
+  return { twins, big, flags: `${share(s.flagged_share)} carry at least one red or amber flag, and ${share(s.mint_live_share)} still have a live mint authority` }
+}
+function report(s) {
+  const p = reportParts(s)
+  return p.twins ? `Right now, <b>${esc(p.twins)}</b>: ${esc(p.big)}. ${esc(p.flags)}.` : `Right now, ${esc(p.flags)}.`
+}
+function reportText(s) {
+  const p = reportParts(s)
+  return `${p.twins ? `${p.twins}. ${p.big}.` : ''} ${p.flags[0].toUpperCase() + p.flags.slice(1)}. Data by @coingecko_api, checked live on Solana:`.trim()
 }
 
 const SORT = {
@@ -132,7 +157,7 @@ function renderTable() {
 const FLAG_NAMES = {
   honeypot: 'honeypot', mint: 'mint authority live', freeze: 'freeze authority live', thin: 'thin liquidity', shallow: 'shallow liquidity',
   churn: 'volume far above liquidity', cluster: 'shared whales', top10: 'concentrated holders', dev: 'developer holds a lot', holders: 'few holders', gtscore: 'low trust score',
-  nosells: 'no sells', selloff: 'heavy selling', spike: 'price spike', age: 'very new pool', unlisted: 'not on CoinGecko', pending: 'details pending',
+  nosells: 'no sells', copycat: 'copied ticker', selloff: 'heavy selling', spike: 'price spike', age: 'very new pool', unlisted: 'not on CoinGecko', pending: 'details pending',
 }
 
 // ---------- token page ----------
@@ -144,6 +169,7 @@ async function tokenView(mint) {
     `<a href="https://www.geckoterminal.com/solana/pools/${esc(t.pool)}" target="_blank" rel="noopener">Pool on GeckoTerminal</a>`,
     i?.cg_id || t.cg_id ? `<a href="https://www.coingecko.com/en/coins/${esc(i?.cg_id ?? t.cg_id)}" target="_blank" rel="noopener">CoinGecko page</a>` : '',
     `<a href="https://solscan.io/token/${esc(mint)}" target="_blank" rel="noopener">Solscan</a>`,
+    `<a class="share" href="${xIntent(tokenText(t), location.href)}" target="_blank" rel="noopener">Share on X</a>`,
   ].join('')
   $view.innerHTML = `
     <p><a href="#/">← Radar</a></p>
@@ -159,8 +185,8 @@ async function tokenView(mint) {
       ${kpi('Holders', i?.holders?.toLocaleString('en-US') ?? 'n/a')}${kpi('GeckoTerminal score', i?.gt_score != null ? Math.round(i.gt_score) + '/100' : 'n/a')}
     </div>
     <div class="grid cols2">
-      <div class="card chart span2"><h2>Price, last 7 days (hourly, deepest pool)</h2><div id="chart" class="muted small">Loading chart…</div><div class="readout" id="readout"></div></div>
-      <div class="card"><h2>Flags from CoinGecko data</h2>${flagList(t.flags)}</div>
+      <div class="card chart span2"><h2>Price, last 7 days (hourly, deepest pool)</h2><div id="chart" class="muted small">Loading chart…</div><div class="readout" id="readout"></div>${src('pools/{pool}/ohlcv/hour?limit=168')}</div>
+      <div class="card"><h2>Flags from CoinGecko data</h2>${flagList(t.flags)}${src('megafilter / trending_pools (market), tokens/{address}/info (authorities, holders, trust score), top_holders')}</div>
       <div class="card verify" id="verify"><h2>Verify on chain</h2>
         <p class="muted small">Reads Solana mainnet now, from your browser: the mint account (authorities, supply, Token-2022 extensions) and the 20 largest token accounts with their owners. Pool vaults (CoinGecko's pool addresses and the Raydium and Meteora pool authorities) and other program-owned accounts are left out of the concentration.</p>
         <button class="primary" id="vbtn">Verify on chain</button><div id="vout"></div></div>
@@ -168,18 +194,41 @@ async function tokenView(mint) {
         <p class="muted small">Estimated share of value lost to price impact when selling into the token's pools (constant-product estimate on ${usd(t.liq_usd)} of liquidity).</p>
         <label>Position size, USD <input type="number" id="pos" value="1000" min="1" step="100"></label>
         <p id="posout" style="font-size:18px"></p>
+        <div id="jup" class="jup small muted">Asking Jupiter for a live sell quote…</div>
         <table><tbody>${[100, 1000, 10000, 50000].map((v) => `<tr><td class="left">Sell ${usd(v)}</td><td>${lossCell(v, t.liq_usd)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="card"><h2>Who holds it</h2>${holdersBlock(i, t)}</div>
+      <div class="card"><h2>Who holds it</h2>${holdersBlock(i, t)}${src('tokens/{address}/info, tokens/{address}/top_holders?holders=40')}</div>
     </div>
     ${attribution()}`
   const pos = document.getElementById('pos')
   const upd = () => { const v = Number(pos.value) || 0; const l = exitLoss(v, t.liq_usd); document.getElementById('posout').innerHTML = `Selling ${usd(v)} costs about <b class="${l > 0.1 ? 'bad' : l > 0.02 ? 'amber' : 'ok'}">${(l * 100).toFixed(l < 0.1 ? 2 : 1)}%</b> (${usd(v * l)}).` }
-  pos.oninput = upd; upd()
+  let timer
+  pos.oninput = () => { upd(); clearTimeout(timer); timer = setTimeout(() => liveQuote(t, Number(pos.value) || 0), 700) }
+  upd()
+  liveQuote(t, 1000)
   document.getElementById('vbtn').onclick = () => runVerify(t)
   drawChart(mint)
 }
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const tokenText = (t) => {
+  const loud = t.flags.filter((f) => f.level !== 'info').slice(0, 2).map((f) => f.text.split(/[:;.]/)[0])
+  return `$${t.symbol} (${t.name}) on Solana: ${t.risk.level} risk, ${t.risk.score}/100.${loud.length ? ' ' + loud.join('. ') + '.' : ' No red or amber flags.'} Checked with Lowtide, data by @coingecko_api:`
+}
+
+// Real sell quote through Jupiter, next to the constant-product estimate (read-only, no swap).
+async function liveQuote(t, v) {
+  const box = document.getElementById('jup')
+  if (!box || v <= 0) return
+  box.innerHTML = `Asking Jupiter for a live sell quote of ${usd(v)}…`
+  try {
+    const q = await sellQuote(t.address, v, t.price_usd)
+    if (!document.body.contains(box)) return
+    const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+    if (q.ok) box.innerHTML = `<b>Live quote from Jupiter, ${when}:</b> selling ${usd(v)} returns <b class="${q.loss > 0.1 ? 'bad' : q.loss > 0.02 ? 'amber' : 'ok'}">${usd(q.out)}</b> in SOL, ${(q.loss * 100).toFixed(q.loss < 0.1 ? 2 : 1)}% less${q.via.length ? ` (route: ${esc(q.via.join(', '))})` : ''}. The estimate above uses CoinGecko's pool liquidity.`
+    else if (q.reason === 'no route') box.innerHTML = `<b class="bad">Jupiter finds no route to sell this token right now (${when})</b>${q.liq != null ? `: it counts ${usd(q.liq)} of liquidity` : ''}${q.chg24 != null && q.chg24 <= -90 ? `, price ${Math.round(q.chg24)}% in 24h` : ''}. CoinGecko's pool data from ${ago(state.radar.generated_at)} ago shows ${usd(t.liq_usd)}; when the two disagree, the sell route is what counts.`
+    else box.textContent = `No live quote from Jupiter: ${q.reason}.`
+  } catch (e) { if (document.body.contains(box)) box.textContent = `No live quote from Jupiter: ${e.message}.` }
+}
 const verdict = (flags) => {
   const loud = flags.filter((f) => f.level !== 'info').length, notes = flags.length - loud
   return [loud ? plural(loud, 'flag') : 'clean', notes ? plural(notes, 'context note') : ''].filter(Boolean).join(' · ')
@@ -241,7 +290,7 @@ async function runVerify(t) {
   btn.disabled = true
   btn.textContent = 'Reading Solana mainnet…'
   try {
-    const { mint, conc, concError, epoch, slot } = await verifyToken(t.address, t.pools)
+    const { mint, conc, concError, epoch, slot, hosts } = await verifyToken(t.address, t.pools)
     const i = t.info
     const flags = chainFlags(mint, conc, i, { epoch, tokenized: t.tokenized })
     const yes = (b) => (b ? '<b class="bad">live</b>' : '<span class="ok">revoked</span>')
@@ -257,7 +306,7 @@ async function runVerify(t) {
     ${conc ? `<details style="margin-top:8px"><summary class="small">Largest owners on chain</summary><table class="small"><tbody>${conc.rows.slice(0, 10).map((r) => `<tr><td class="mono"><a href="https://solscan.io/account/${esc(r.owner)}" target="_blank" rel="noopener">${esc(short(r.owner))}</a>${r.isPool ? ' <span class="badge low">pool</span>' : r.isProgram ? ' <span class="badge low">program</span>' : ''}</td><td>${r.pct.toFixed(2)}%</td><td class="muted">${r.accounts} account${r.accounts > 1 ? 's' : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
     <h2 style="margin-top:14px">Chain verdict: <span class="badge ${riskScore(flags).level}">${verdict(flags)}</span></h2>
     ${flagList(flags)}
-    <p class="small muted">Read at slot ${slot?.toLocaleString('en-US') ?? 'n/a'} through ${new URL(RPC.accounts).host} and ${new URL(RPC.largest).host}.</p>`
+    <p class="small muted">Read at slot ${slot?.toLocaleString('en-US') ?? 'n/a'} through ${esc(hosts.join(' and '))} (public RPC nodes, tried in order when one refuses).</p>`
     btn.textContent = 'Verify again'
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`
@@ -303,7 +352,7 @@ async function runWallet(addr) {
   btn.disabled = true
   out.innerHTML = `<p class="muted">Reading ${state.radar.tokens.length * 2} possible token accounts of ${esc(short(addr))} on Solana mainnet…</p>`
   try {
-    const { found, sol, checked } = await walletHoldings(addr, state.radar.tokens)
+    const { found, sol, checked, hosts } = await walletHoldings(addr, state.radar.tokens)
     const rows = found.map((h) => {
       const t = h.token, value = h.amount * (t.price_usd ?? 0)
       return { t, amount: h.amount, value, loss: exitLoss(value, t.liq_usd), poolShare: t.liq_usd ? value / t.liq_usd : null }
@@ -326,7 +375,7 @@ async function runWallet(addr) {
           <td class="flagcell">${r.t.flags.filter((f) => f.level !== 'info').slice(0, 2).map((f) => `<span class="dot ${f.level}"></span>${esc(f.text)}`).join('<br>') || (r.t.tokenized ? BYDESIGN : '<span class="ok">clean</span>')}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted" style="margin-top:14px">None of the current radar tokens are in this wallet.</p>'}
       ${attribution()}
-      <p class="small muted">Checked through the wallet's associated token accounts (classic SPL Token and Token-2022) on ${new URL(RPC.accounts).host}. Values use CoinGecko on-chain prices from the last data refresh.</p>`
+      <p class="small muted">Checked through the wallet's associated token accounts (classic SPL Token and Token-2022) on ${esc(hosts.join(' and '))}. Values use CoinGecko on-chain prices from the last data refresh.</p>`
     const tb = out.querySelector('tbody')
     if (tb) tb.onclick = (e) => { const tr = e.target.closest('tr[data-mint]'); if (tr) location.hash = `#/t/${tr.dataset.mint}` }
   } catch (e) {
@@ -338,10 +387,11 @@ async function runWallet(addr) {
 // ---------- about ----------
 function aboutView() {
   const r = state.radar
+  const dexMax = Math.max(...r.summary.by_dex.map((d) => d.n))
   $view.innerHTML = `<h1>How Lowtide works</h1>
   <div class="grid cols2 about">
     <div class="card"><h2>Data</h2><dl>
-      <dt>CoinGecko API, every 15 minutes</dt><dd>A GitHub Actions job calls the CoinGecko on-chain API with a secret key: the megafilter for long-tail pools ($5k–$3M liquidity, FDV under $50M) sorted by volume and by creation time, the trending pools, token info (GeckoTerminal trust score, holders, authorities, honeypot check), the top 40 holders of each token and hourly OHLCV. It writes static JSON that this page reads. The key never reaches the browser.</dd>
+      <dt>CoinGecko API, about every 15 minutes</dt><dd>A GitHub Actions job calls the CoinGecko on-chain API with a secret key: the megafilter for long-tail pools ($5k–$3M liquidity, FDV under $50M) sorted by volume and by creation time, the trending pools, token info (GeckoTerminal trust score, holders, authorities, honeypot check), the top 40 holders of each token and hourly OHLCV. It writes static JSON that this page reads. The key never reaches the browser.</dd>
       <dt>Solana mainnet, live from your browser</dt><dd>"Verify on chain" reads the mint account and the largest token accounts through public RPC nodes. "Check my wallet" derives the wallet's associated token accounts for every radar token and reads them in batches.</dd>
       <dt>This refresh</dt><dd>${r.tokens.length} tokens, ${r.calls_this_run} API calls, generated ${esc(new Date(r.generated_at).toUTCString())}.${r.errors.length ? ` Errors: ${esc(r.errors.join('; '))}` : ''}</dd>
     </dl></div>
@@ -350,7 +400,12 @@ function aboutView() {
       <dt><span class="dot warn"></span>Amber (10 points)</dt><dd>Liquidity under $50k, 24h volume over 20× liquidity, top 10 over 30%, 3+ top-20 holders (ordinary wallets with 0.1% or more) shared with other radar tokens, developer over 5%, under 100 holders, GeckoTerminal score under 30, sells 3× buys, a ±50% hour, a pool under 1 hour old, transfer fees or hooks.</dd>
       <dt>Risk score</dt><dd>The points add up to 100 at most: 60+ is high, 25–59 medium, below 25 low. Blue flags are context and add nothing.</dd>
       <dt>Tokenized stocks</dt><dd>Regulated tokenized stocks (CoinGecko category "Tokenized Stocks", or a "- Backpack Securities" name) keep mint, freeze, pause and permanent-delegate powers and issuer custody on purpose. Lowtide shows those facts as grey context and leaves these tokens out of the high-risk count; market flags such as thin liquidity still apply.</dd>
-      <dt>Exit liquidity</dt><dd>The cost of selling into the pools, estimated as a constant-product pool with half of the liquidity on each side: loss = value / (liquidity / 2 + value).</dd>
+      <dt>Copycat tickers</dt><dd>Different mints on the radar that use the same ticker (case and a leading "$" ignored). Every copy after the oldest pool gets an amber flag; the oldest gets a grey note. Pool creation time stands in for launch time.</dd>
+      <dt>Exit liquidity</dt><dd>The cost of selling into the pools, estimated as a constant-product pool with half of the liquidity on each side: loss = value / (liquidity / 2 + value). The token page also asks Jupiter for a real sell quote at that moment.</dd>
     </dl></div>
+    <div class="card"><h2>Where the risk sits, by DEX</h2>
+      <div class="dexbars">${r.summary.by_dex.slice(0, 8).map((d) => `<span>${esc(d.dex)}</span><div class="bar"><span style="width:${(d.high / dexMax) * 100}%;background:var(--danger)"></span><span style="width:${((d.n - d.high) / dexMax) * 100}%;background:var(--accent);opacity:.55"></span></div><span class="muted">${d.n} tokens · ${share(d.high / d.n)} high risk</span>`).join('')}</div>
+      ${src('megafilter + trending_pools: the DEX of each token\'s deepest pool')}
+    </div>
   </div>${attribution()}`
 }
