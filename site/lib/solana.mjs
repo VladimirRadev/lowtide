@@ -5,21 +5,32 @@ export const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 export const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 export const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
 
-// Public RPCs that answer browser (CORS) requests without a key, tested 2 Dec 2026:
-// publicnode serves getAccountInfo/getMultipleAccounts (max 10 accounts per call) but refuses
-// "indexed" methods; Tatum's keyless gateway serves getTokenLargestAccounts at 5 requests per minute.
+// Public RPCs that answer browser (CORS) requests without a key, each list tried in order. Measured 9 Dec 2026:
+// publicnode serves account reads (max 10 accounts per getMultipleAccounts) but refuses getTokenLargestAccounts;
+// Helium's public node serves both; Tatum's keyless gateway serves both at 5 requests a minute.
 // api.mainnet-beta.solana.com answers 403 to any request that carries a browser Origin header.
 export const RPC = {
-  accounts: 'https://solana-rpc.publicnode.com',
-  largest: 'https://solana-mainnet.gateway.tatum.io',
+  accounts: ['https://solana-rpc.publicnode.com', 'https://solana-rpc.web.helium.io', 'https://solana-mainnet.gateway.tatum.io'],
+  largest: ['https://solana-rpc.web.helium.io', 'https://solana-mainnet.gateway.tatum.io'],
 }
 
-export async function rpc(url, method, params) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
-  const j = await r.json().catch(() => null)
-  if (r.status === 429 || j?.statusCode === 429) throw new Error(`${method}: the free RPC allows only a few calls per minute, try again in a minute`)
-  if (!r.ok || j?.error || !j || !('result' in j)) throw new Error(`${method}: ${j?.error?.message ?? j?.message ?? 'HTTP ' + r.status}`)
-  return j.result
+// Sends one JSON-RPC call, moving to the next node on a refusal, a rate limit or 8 s of silence.
+// used (optional Set) collects the hosts that answered, so the page can say where the data came from.
+export async function rpc(urls, method, params, used) {
+  let last
+  for (const url of [urls].flat()) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(8000) })
+      const j = await r.json().catch(() => null)
+      if (r.status === 429 || j?.statusCode === 429) throw new Error(`${method}: the free RPC nodes allow only a few calls per minute, try again in a minute`)
+      if (!r.ok || j?.error || !j || !('result' in j)) throw new Error(`${method}: ${j?.error?.message ?? j?.message ?? 'HTTP ' + r.status}`)
+      used?.add(new URL(url).host)
+      return j.result
+    } catch (e) {
+      last = e.name === 'TimeoutError' ? new Error(`${method}: no answer from ${new URL(url).host} within 8 s`) : e
+    }
+  }
+  throw last
 }
 
 // ---------- base58 ----------
@@ -136,27 +147,30 @@ export function concentration(largest, accounts, supply, poolAddresses = []) {
 
 // ---------- live reads ----------
 export async function verifyToken(mintAddress, poolAddresses) {
-  const acct = await rpc(RPC.accounts, 'getAccountInfo', [mintAddress, { encoding: 'jsonParsed' }])
+  const used = new Set()
+  const acct = await rpc(RPC.accounts, 'getAccountInfo', [mintAddress, { encoding: 'jsonParsed' }], used)
   const mint = parseMint(acct?.value)
   if (!mint) throw new Error('This address is not a token mint on Solana mainnet')
   let conc = null, concError = null
   try {
-    const largest = (await rpc(RPC.largest, 'getTokenLargestAccounts', [mintAddress])).value
+    const largest = (await rpc(RPC.largest, 'getTokenLargestAccounts', [mintAddress], used)).value
     const accounts = []
     for (let i = 0; i < largest.length; i += 10)
-      accounts.push(...(await rpc(RPC.accounts, 'getMultipleAccounts', [largest.slice(i, i + 10).map((a) => a.address), { encoding: 'jsonParsed' }])).value)
+      accounts.push(...(await rpc(RPC.accounts, 'getMultipleAccounts', [largest.slice(i, i + 10).map((a) => a.address), { encoding: 'jsonParsed' }], used)).value)
     conc = concentration(largest, accounts, mint.supply, poolAddresses)
   } catch (e) {
-    concError = /too big/i.test(e.message) ? 'Too many holder accounts for a free RPC node to rank; the CoinGecko figure applies' : e.message
+    // each node words it differently when a token has too many holder accounts to rank
+    concError = /too big|overloaded|invalid response from upstream/i.test(e.message) ? 'Too many holder accounts for a free RPC node to rank; the CoinGecko figure applies' : e.message
   }
-  const epoch = (await rpc(RPC.accounts, 'getEpochInfo', []).catch(() => null))?.epoch ?? null // picks the active transfer fee
-  return { mint, conc, concError, epoch, slot: acct.context?.slot ?? null }
+  const epoch = (await rpc(RPC.accounts, 'getEpochInfo', [], used).catch(() => null))?.epoch ?? null // picks the active transfer fee
+  return { mint, conc, concError, epoch, slot: acct.context?.slot ?? null, hosts: [...used] }
 }
 
 // Finds which radar tokens a wallet holds by reading the wallet's associated token accounts
 // (both token programs) in batches of 10, because free RPCs refuse getTokenAccountsByOwner.
 // shortcut: tokens held outside an associated token account are missed; rare for normal wallets.
 export async function walletHoldings(owner, tokens) {
+  const used = new Set()
   const pairs = []
   for (const t of tokens) for (const prog of [TOKEN_PROGRAM, TOKEN_2022]) pairs.push({ token: t, ata: await ataAddress(owner, t.address, prog) })
   const chunks = []
@@ -164,7 +178,7 @@ export async function walletHoldings(owner, tokens) {
   const found = []
   const worker = async () => {
     for (let c; (c = chunks.shift()); ) {
-      const res = await rpc(RPC.accounts, 'getMultipleAccounts', [c.map((p) => p.ata), { encoding: 'jsonParsed' }])
+      const res = await rpc(RPC.accounts, 'getMultipleAccounts', [c.map((p) => p.ata), { encoding: 'jsonParsed' }], used)
       res.value.forEach((acc, i) => {
         const amt = acc?.data?.parsed?.info?.tokenAmount
         if (amt && Number(amt.uiAmountString) > 0) found.push({ token: c[i].token, amount: Number(amt.uiAmountString), ata: c[i].ata })
@@ -172,6 +186,42 @@ export async function walletHoldings(owner, tokens) {
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker))
-  const lamports = (await rpc(RPC.accounts, 'getBalance', [owner])).value
-  return { found, sol: lamports / 1e9, checked: tokens.length }
+  const lamports = (await rpc(RPC.accounts, 'getBalance', [owner], used)).value
+  return { found, sol: lamports / 1e9, checked: tokens.length, hosts: [...used] }
+}
+
+// ---------- live sell quote ----------
+// Jupiter's keyless API answers browser requests (CORS open for this site, measured 9 Dec 2026). Quote only:
+// nothing is signed or sent. It shows what selling would return now, through real Solana pools and routes.
+const JUP = ['https://lite-api.jup.ag', 'https://api.jup.ag']
+// Quotes sell into SOL: on 9 Dec 2026 Jupiter answered "not tradable" for USDC as the output token.
+export const SOL = 'So11111111111111111111111111111111111111112'
+async function jup(path) {
+  let last
+  for (const base of JUP) {
+    try {
+      const r = await fetch(base + path, { signal: AbortSignal.timeout(8000) })
+      const j = await r.json().catch(() => null)
+      if (r.ok || j?.errorCode) return j // errorCode: a real answer such as NO_ROUTES_FOUND
+      last = new Error(`Jupiter answered HTTP ${r.status}`)
+    } catch (e) { last = e.name === 'TimeoutError' ? new Error('Jupiter did not answer within 8 s') : e }
+  }
+  throw last
+}
+
+// usd: position size; fallbackPrice: CoinGecko price, used when Jupiter has no price for the token.
+// Returns { ok: true, out, loss, impact, via } or { ok: false, reason } plus Jupiter's liquidity and 24h change.
+export async function sellQuote(mint, usd, fallbackPrice) {
+  const prices = await jup(`/price/v3?ids=${mint},${SOL}`)
+  const p = prices?.[mint] ?? null, solUsd = prices?.[SOL]?.usdPrice
+  const price = p?.usdPrice ?? fallbackPrice
+  const decimals = p?.decimals ?? parseMint((await rpc(RPC.accounts, 'getAccountInfo', [mint, { encoding: 'jsonParsed' }]))?.value)?.decimals
+  const ctx = { liq: p?.liquidity ?? null, chg24: p?.priceChange24h ?? null }
+  if (!price || decimals == null) return { ok: false, reason: 'no price for this token', ...ctx }
+  if (!solUsd) return { ok: false, reason: 'no SOL price', ...ctx }
+  const amount = BigInt(Math.round((usd / price) * 10 ** decimals))
+  const q = await jup(`/swap/v1/quote?inputMint=${mint}&outputMint=${SOL}&amount=${amount}&slippageBps=5000&restrictIntermediateTokens=true`)
+  if (!q?.outAmount) return { ok: false, reason: q?.errorCode === 'NO_ROUTES_FOUND' || q?.errorCode === 'COULD_NOT_FIND_ANY_ROUTE' ? 'no route' : (q?.error ?? 'no quote'), ...ctx }
+  const out = (Number(q.outAmount) / 1e9) * solUsd // SOL has 9 decimals
+  return { ok: true, out, loss: Math.max(0, 1 - out / usd), impact: Number(q.priceImpactPct), via: [...new Set((q.routePlan ?? []).map((r) => r.swapInfo?.label).filter(Boolean))], ...ctx }
 }

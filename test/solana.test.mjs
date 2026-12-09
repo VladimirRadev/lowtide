@@ -50,3 +50,21 @@ test('concentration aggregates accounts per owner and excludes the pool vault', 
   assert.ok(c.top10ExLp > 10 && c.top10ExLp < 25, String(c.top10ExLp))
   assert.ok(Math.abs(c.poolPct - pool.pct) < 1e-9)
 })
+
+test('rpc moves to the next node on a rate limit and reports the host that answered', async () => {
+  const { rpc } = await import('../site/lib/solana.mjs')
+  const real = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (url) => {
+    seen.push(new URL(url).host)
+    if (url.includes('first')) return new Response(JSON.stringify({ statusCode: 429, message: 'limit' }), { status: 429 })
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value: 7 } }))
+  }
+  try {
+    const used = new Set()
+    assert.deepEqual(await rpc(['https://first.example', 'https://second.example'], 'getBalance', [], used), { value: 7 })
+    assert.deepEqual(seen, ['first.example', 'second.example'])
+    assert.deepEqual([...used], ['second.example'])
+    await assert.rejects(rpc(['https://first.example'], 'getBalance', []), /few calls per minute/)
+  } finally { globalThis.fetch = real }
+})
