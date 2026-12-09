@@ -76,6 +76,8 @@ Lowtide reads Solana mainnet directly from the browser through public JSON-RPC n
 
 Requires Node 22.9 or newer (for `--env-file-if-exists`). There are no npm dependencies.
 
+No key? `git clone https://github.com/VladimirRadev/lowtide.git && cd lowtide && npm run serve` opens the app at http://localhost:8080/lowtide/ with the data the live site published last (the local server fetches `data/` from GitHub Pages while `site/data/` is empty). With a key:
+
 ```bash
 git clone https://github.com/VladimirRadev/lowtide.git && cd lowtide
 cp .env.example .env            # put your CoinGecko API key in .env
