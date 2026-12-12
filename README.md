@@ -9,9 +9,11 @@
 Lowtide is for people who look at small Solana tokens before they buy, and for people who already hold some. About every 15 minutes it pulls the long tail of Solana from the CoinGecko API (pools with $5k to $3M of liquidity, new pools that already have real liquidity, and the trending pools), and answers four questions for each token in plain sentences:
 
 1. **Is this the token I think it is?** Copycat tickers: how many other radar tokens use the same ticker, and which pool came first.
-2. **Can I get out?** Liquidity, what selling $100, $1k, $10k or $50k would cost in price impact, and a live sell quote from Jupiter.
+2. **Can I get out?** Liquidity, what selling $100, $1k, $10k or $50k would cost in price impact, and a **measured $1,000 sale**: every hour the data job asks Jupiter what selling $1,000 of each token returns, so pools that were emptied while the lists still show liquidity stand out.
 3. **Who holds it?** Top-10 concentration with pools and other program-owned accounts removed, the developer's share, the number of holders, and **shared whales**: ordinary wallets that hold 0.1% or more of three or more radar tokens at once.
 4. **What can the issuer still do?** Mint and freeze authority, honeypot signals, and, read live from the chain, Token-2022 powers such as a permanent delegate or a pause switch.
+
+A fifth view follows tokens over time: **launchpad survival**. Every 3 hours Lowtide stores a sample of the newest launches on Pump.fun, Raydium LaunchLab, Meteora DBC and Bags while they are 1 to 2 hours old, and checks the same mints again after 1, 3 and 7 days: how many still have real liquidity, and how many "graduated" from the bonding curve.
 
 It is read-only: no swaps, no transactions, no signatures, no LLM. Every panel names the CoinGecko endpoint behind it, and every finding can be shared on X with one click.
 
@@ -24,6 +26,8 @@ It is read-only: no swaps, no transactions, no signatures, no LLM. Every panel n
 ## What you can do
 
 - **The headline.** Two sentences at the top, rebuilt from each refresh: how many tokens share a ticker with another, the biggest copycat group and how fast it appeared, the share of flagged tokens and of live mint authorities. "Share this on X" posts them with the link.
+- **Liquidity on paper: a $1,000 sale, measured.** Every hour the data job sizes $1,000 of each radar token at CoinGecko's price and asks Jupiter for a quote that sells it into SOL (a quote, never a swap). The radar shows how many tokens lose more than 10%, how many return nothing at all (no route, or under $1 back), and how much liquidity CoinGecko's pool lists still show for those. Each token gets a red or amber flag with the time of the check.
+- **Launchpad survival.** A table per launchpad: the share of sampled launches with real liquidity ($10k or more across their pools and $1k or more traded in 24 hours) at 1 to 2 hours, 1 day, 3 days and 7 days, and the share that graduated from the bonding curve. Each cell shows the counts; an age the first sample has not reached yet shows the date it will.
 - **Copycat tickers.** The tickers used by more than one radar token, with the number of copies, how close together their pools opened and their combined liquidity. One click lists them all. Every copy after the oldest pool gets an amber flag that names the oldest mint.
 - **Radar.** One table of about 100 long-tail tokens with a risk score, liquidity tier, 24h volume, 1h and 24h change, pool age, holders, top-10 share, GeckoTerminal trust score and the main flags. Filter by list (long tail, new with liquidity, trending), risk, liquidity and name; sort by any column. Above the table: headline shares (how many tokens carry flags, share a ticker, are concentrated, are not listed on CoinGecko yet), the copycat tickers and the **shared whales** table.
 - **Token page.** Price, liquidity, volume, FDV, buys and sells, holders and trust score; a 7-day hourly price chart of the deepest pool; every flag as a sentence with its number; an exit-liquidity calculator next to a **live Jupiter sell quote** (what selling the position returns right now, or "no route" when the liquidity is gone); the holder distribution and the GeckoTerminal score parts; a "Share on X" link with the token's verdict.
@@ -42,6 +46,9 @@ All market and token data comes from the CoinGecko API (Analyst plan, on-chain e
 | `GET /onchain/networks/solana/tokens/{address}/info` | GeckoTerminal trust score and its parts, holder count and distribution, mint and freeze authority, honeypot status, developer holding, CoinGecko listing | each token every 2 h |
 | `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=40` | The 20 largest holders that are ordinary wallets (pools, pool authorities and program-owned accounts removed): the top-10 share and the shared-whale analysis | each token every 3 h |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/hour?limit=168` | The 7-day hourly chart of the token's deepest pool | each token every 1 h |
+| `GET /simple/price?ids=solana&vs_currencies=usd` | SOL in USD, to value the Jupiter sale quote | every run |
+| `GET /onchain/pools/megafilter?dexes={launchpad}&pool_created_hour_min=1&pool_created_hour_max=2&sort=pool_created_at_desc` (up to 5 pages) | Launchpad survival: the newest launches of Pump.fun (`pump-fun`), Raydium LaunchLab, Meteora DBC and Bags while they are 1 to 2 hours old | each launchpad every 3 h |
+| `GET /onchain/networks/solana/tokens/multi/{addresses}` (30 mints a call) | Launchpad survival checks: `total_reserve_in_usd`, 24h volume and `launchpad_details` (graduated or not) of the same mints at 1-2 hours, 1 day, 3 days and 7 days | when a checkpoint falls due |
 | `GET /key` | API calls used this month, shown in the header | every run |
 
 The pools come with `include=base_token,quote_token,dex`, so one call gives prices, reserves, volumes, price changes, buy and sell counts and token names. Pools are grouped per token; the deepest pool describes the token and the liquidity of all its listed pools is added up. Data is attributed under every dataset ("Data powered by Coingecko API", with the official logo linking to coingecko.com/en/api).
