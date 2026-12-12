@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags, holderOverlap, top10Of, tickerTwins } from '../site/lib/flags.mjs'
+import { tokenFlags, riskScore, liquidityTier, exitLoss, summarize, chainFlags, holderOverlap, top10Of, tickerTwins, exitCheck } from '../site/lib/flags.mjs'
 import { onCurve } from '../site/lib/solana.mjs'
 import { parseTokenInfo } from '../site/lib/parse.mjs'
 
@@ -116,4 +116,48 @@ test('copycat tickers: same ticker on different mints, oldest pool first', () =>
   assert.match(late.text, /2 other radar tokens use the ticker \$qc; the oldest pool among them opened 100 minutes earlier/)
   for (const t of toks) { t.flags = tokenFlags(t, null, NOW); t.risk = riskScore(t.flags) }
   assert.equal(summarize(toks).copycat_share, 0.75)
+})
+
+test('exitCheck turns a Jupiter quote into dollars out and loss; no route is a result, other errors are not', () => {
+  const at = '2026-12-02T07:30:00.000Z'
+  const ok = exitCheck(fx('jup_quote'), 1000, 0.5, at) // 2,082.26 SOL at a made-up $0.50
+  assert.equal(ok.route, true)
+  assert.ok(Math.abs(ok.out - 1041.1288) < 0.01)
+  assert.equal(ok.loss, 0) // never negative
+  assert.deepEqual(ok.via, ['Raydium CLMM', 'GoonFi V2', 'BisonFi'])
+  const half = exitCheck({ outAmount: '4000000000', routePlan: [] }, 1000, 125, at) // 4 SOL x $125 = $500
+  assert.equal(half.loss, 0.5)
+  assert.deepEqual(exitCheck(fx('jup_noroute'), 1000, 125, at), { at, usd: 1000, route: false, reason: 'NO_ROUTES_FOUND' })
+  assert.equal(exitCheck({ error: 'Rate limit exceeded' }, 1000, 125, at), null)
+  assert.equal(exitCheck(null, 1000, 125, at), null)
+})
+
+test('the measured $1k sale flags a missing route or a heavy loss, and only while it is fresh', () => {
+  const at = '2026-12-02T07:30:00.000Z'
+  const flag = (exit, now = NOW) => tokenFlags({ ...base, liq_usd: 161_494, exit }, null, now).find((x) => x.id === 'exit')
+  const none = flag({ at, usd: 1000, route: false, reason: 'NO_ROUTES_FOUND' })
+  assert.equal(none.level, 'danger')
+  assert.match(none.text, /Jupiter found no route to sell \$1,000 of it at 07:30 UTC, although CoinGecko lists \$161\.5k of liquidity/)
+  assert.equal(flag({ at, usd: 1000, route: true, out: 600, loss: 0.4, via: [] }).level, 'danger')
+  assert.match(flag({ at, usd: 1000, route: true, out: 0.003, loss: 0.999997, via: [] }).text, /returned less than \$1 at 07:30 UTC, although CoinGecko lists \$161\.5k of liquidity: the pool has been emptied/)
+  const lossy = flag({ at, usd: 1000, route: true, out: 850, loss: 0.15, via: ['PumpSwap'] })
+  assert.equal(lossy.level, 'warn')
+  assert.match(lossy.text, /Selling \$1,000 through Jupiter returned \$850 at 07:30 UTC: 15% less/)
+  assert.equal(flag({ at, usd: 1000, route: true, out: 960, loss: 0.04, via: [] }), undefined)
+  assert.equal(flag({ at, usd: 1000, route: false, reason: 'NO_ROUTES_FOUND' }, Date.parse(at) + 7 * 3.6e6), undefined) // stale after 6 h
+})
+
+test('summarize counts the $1k sale checks: heavy loss, nothing back, and the liquidity listed for those', () => {
+  const at = new Date(NOW - 600e3).toISOString()
+  const mk = (symbol, liq, exit) => ({ address: symbol, symbol, liq_usd: liq, vol24: 9e6, risk: { level: 'low' }, flags: [], exit })
+  const s = summarize([
+    mk('A', 161_000, { at, route: false }),
+    mk('B', 90_000, { at, route: false }),
+    mk('C', 50_000, { at, route: true, out: 700, loss: 0.3 }),
+    mk('D', 50_000, { at, route: true, out: 990, loss: 0.01 }),
+    mk('G', 978_930, { at, route: true, out: 0.003, loss: 0.999997 }),
+    mk('E', 50_000, { at: '2026-12-01T00:00:00.000Z', route: false }), // stale: not counted
+    mk('F', 50_000, null),
+  ], NOW)
+  assert.deepEqual(s.exit, { checked: 5, lossy: 4, no_route: 2, dead: 3, paper_liq: 1_229_930, vol24: 27e6, worst: [{ symbol: 'G', address: 'G', liq: 978_930 }, { symbol: 'A', address: 'A', liq: 161_000 }, { symbol: 'B', address: 'B', liq: 90_000 }] })
 })

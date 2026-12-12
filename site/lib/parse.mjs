@@ -22,7 +22,7 @@ export function parsePools(resp, source) {
     const tok = (rel) => {
       const id = rel?.data?.id
       const t = inc.get(id)
-      return { address: addr(id), symbol: t?.symbol ?? null, name: t?.name ?? null, image: t?.image_url ?? null, cg_id: t?.coingecko_coin_id ?? null }
+      return { address: addr(id), symbol: t?.symbol ?? null, name: t?.name ?? null, image: t?.image_url ?? null, cg_id: t?.coingecko_coin_id ?? null, decimals: t?.decimals ?? null }
     }
     const tx = a.transactions?.h24 ?? {}
     return {
@@ -88,7 +88,7 @@ export function buildTokens(pools) {
     if (!mint || MAJORS.has(mint)) continue
     let t = byToken.get(mint)
     if (!t) {
-      t = { address: mint, symbol: p.base.symbol, name: p.base.name, image: p.base.image, cg_id: p.base.cg_id, sources: [], pools: [], _pools: new Map() }
+      t = { address: mint, symbol: p.base.symbol, name: p.base.name, image: p.base.image, cg_id: p.base.cg_id, decimals: p.base.decimals, sources: [], pools: [], _pools: new Map() }
       byToken.set(mint, t)
     }
     if (!t.sources.includes(p.source)) t.sources.push(p.source)

@@ -36,6 +36,12 @@ export function tokenFlags(t, info, now) {
   const liq = t.liq_usd
   if (liq != null && liq < 10_000) add('thin', 'danger', `Liquidity is only ${usd(liq)}: selling $500 costs about ${pct(exitLoss(500, liq))} of the value`)
   else if (liq != null && liq < 50_000) add('shallow', 'warn', `Liquidity is ${usd(liq)}: selling $2k costs about ${pct(exitLoss(2000, liq))} of the value`)
+  const ex = freshExit(t, now)
+  const hhmm = ex && ex.at.slice(11, 16) + ' UTC'
+  const listed = liq ? `, although CoinGecko lists ${usd(liq)} of liquidity` : ''
+  if (ex && !ex.route) add('exit', 'danger', `Jupiter found no route to sell $1,000 of it at ${hhmm}${listed}`)
+  else if (ex && ex.out < 1) add('exit', 'danger', `Selling $1,000 through Jupiter returned less than $1 at ${hhmm}${listed}: the pool has been emptied`)
+  else if (ex && ex.loss >= 0.1) add('exit', ex.loss >= 0.25 ? 'danger' : 'warn', `Selling $1,000 through Jupiter returned ${usd(ex.out)} at ${hhmm}: ${pct(ex.loss)} less`)
   if (t.vol24 && liq && t.vol24 / liq > 20) add('churn', 'warn', `24h volume is ${Math.round(t.vol24 / liq)}x the liquidity: hype spike or wash trading`)
 
   const top10 = top10Of(t)
@@ -109,6 +115,20 @@ export function riskScore(flags) {
   return { score, level: score >= 60 ? 'high' : score >= 25 ? 'medium' : 'low' }
 }
 
+// The data job's $1,000 sell quote from Jupiter (q: the /swap/v1/quote answer, solUsd: CoinGecko's SOL price).
+// "No route" is a result; any other error (rate limit, outage) is not a measurement and gives null.
+const NO_ROUTE = /^(NO_ROUTES_FOUND|COULD_NOT_FIND_ANY_ROUTE|TOKEN_NOT_TRADABLE)$/
+export function exitCheck(q, usdIn, solUsd, at) {
+  if (q?.outAmount) {
+    const out = (Number(q.outAmount) / 1e9) * solUsd // SOL has 9 decimals
+    return { at, usd: usdIn, route: true, out, loss: Math.max(0, 1 - out / usdIn), via: [...new Set((q.routePlan ?? []).map((r) => r.swapInfo?.label).filter(Boolean))].slice(0, 3) }
+  }
+  if (NO_ROUTE.test(q?.errorCode ?? '')) return { at, usd: usdIn, route: false, reason: q.errorCode }
+  return null
+}
+// a sale checked more than 6 hours ago no longer describes the token
+const freshExit = (t, now) => (t.exit && now - Date.parse(t.exit.at) < 6 * 3.6e6 ? t.exit : null)
+
 // Share of value lost when selling a position worth v USD into a pool holding liq USD in total.
 // shortcut: assumes a constant-product pool with half the liquidity on each side and no fee;
 // concentrated-liquidity pools and bonding curves differ, upgrade with a per-DEX quote if it matters.
@@ -123,7 +143,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 export const span = (ms) => { const m = Math.max(0, ms) / 60000; return m < 120 ? plural(Math.round(m), 'minute') : m < 2880 ? plural(Math.round(m / 60), 'hour') : plural(Math.round(m / 1440), 'day') }
 
 // Headline numbers for the radar page, from the rows the job just built.
-export function summarize(tokens) {
+export function summarize(tokens, now = Date.now()) {
   const withInfo = tokens.filter((t) => t.info)
   const share = (arr, pred) => (arr.length ? arr.filter(pred).length / arr.length : 0)
   const counts = {}
@@ -137,6 +157,9 @@ export function summarize(tokens) {
     if (t.risk.level === 'high' && !t.tokenized) d.high++
   }
   const liqs = tokens.map((t) => t.liq_usd ?? 0).sort((a, b) => a - b)
+  const checked = tokens.filter((t) => freshExit(t, now))
+  // nothing comes back: no route at all, or a route that returns under $1 (the pool was emptied)
+  const dead = checked.filter((t) => !t.exit.route || t.exit.out < 1).sort((a, b) => (b.liq_usd ?? 0) - (a.liq_usd ?? 0))
   return {
     tokens: tokens.length,
     high: tokens.filter((t) => t.risk.level === 'high' && !t.tokenized).length,
@@ -153,6 +176,15 @@ export function summarize(tokens) {
     cluster_share: share(tokens.filter((t) => t.top_holders), (t) => t.overlap?.wallets >= 3),
     copycat_share: share(tokens, (t) => t.twins),
     by_dex: Object.values(byDex).sort((a, b) => b.n - a.n),
+    exit: {
+      checked: checked.length,
+      lossy: checked.filter((t) => !t.exit.route || t.exit.loss >= 0.1).length,
+      no_route: checked.filter((t) => !t.exit.route).length,
+      dead: dead.length,
+      paper_liq: dead.reduce((s, t) => s + (t.liq_usd ?? 0), 0),
+      vol24: dead.reduce((s, t) => s + (t.vol24 ?? 0), 0),
+      worst: dead.slice(0, 5).map((t) => ({ symbol: t.symbol, address: t.address, liq: t.liq_usd })),
+    },
   }
 }
 
