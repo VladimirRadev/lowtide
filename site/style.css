@@ -36,6 +36,7 @@ h2 { font-size: 17px; margin: 0 0 12px; }
 .lead { color: var(--muted); margin: 0 0 18px; max-width: 860px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
 .grid { display: grid; gap: 14px; }
+.grid > * { min-width: 0; } /* wide tables scroll inside their card instead of widening the grid */
 .cols4 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .cols2 { grid-template-columns: 1fr 1fr; }
 .span2 { grid-column: 1 / -1; }

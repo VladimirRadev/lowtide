@@ -66,9 +66,19 @@ function radarView() {
       <div class="card stat"><div class="big danger">${share(s.flagged_share)}</div><p>of radar tokens carry at least one red or amber flag. The most common: ${esc(FLAG_NAMES[s.top_flag?.id] ?? 'none')} (${s.top_flag?.count ?? 0} tokens).</p></div>
       <div class="card stat"><div class="big warn">${share(s.copycat_share ?? 0)}</div><p>share their ticker with another radar token (${s.copycat_groups ?? 0} tickers used more than once). Search by mint address, not by name.</p></div>
       <div class="card stat"><div class="big warn">${share(s.top10_over_50_share)}</div><p>of the tokens with holder data have 10 ordinary wallets (pools and program accounts excluded) holding more than half of the supply.</p></div>
-      <div class="card stat"><div class="big info">${share(s.unlisted_share)}</div><p>are not listed on CoinGecko yet. Only on-chain data covers them: this is the long tail.</p></div>
+      ${s.exit?.checked ? `<div class="card stat"><div class="big danger">${s.exit.lossy} of ${s.exit.checked}</div><p>lose more than 10% when $1,000 is sold through Jupiter right now; ${s.exit.dead} return nothing at all.</p></div>` : `<div class="card stat"><div class="big info">${share(s.unlisted_share)}</div><p>are not listed on CoinGecko yet. Only on-chain data covers them: this is the long tail.</p></div>`}
     </div>
     ${src('megafilter (by volume and by creation time), trending_pools, tokens/{address}/info, tokens/{address}/top_holders')}
+    <div class="grid cols2" style="margin-top:14px">
+      <div class="card"><h2>Liquidity on paper: a $1,000 sale, measured</h2>
+        ${exitBlock(s.exit)}
+        ${src('megafilter (pool liquidity), simple/price (SOL); Jupiter /swap/v1/quote')}
+      </div>
+      <div class="card"><h2>Launchpad survival: who still has liquidity later</h2>
+        ${survivalBlock(s.survival)}
+        ${src('megafilter?dexes={launchpad}&pool_created_hour_min=1&pool_created_hour_max=2, tokens/multi/{addresses}')}
+      </div>
+    </div>
     <div class="grid cols2" style="margin-top:14px">
       <div class="card"><h2>Copycat tickers: one name, many mints</h2>
         <p class="muted small" style="margin-top:-6px">Different tokens on the radar that use the same ticker, oldest pool first. A buyer who searches by name can land on any of them. Click one to list them all.</p>
@@ -110,15 +120,43 @@ function reportParts(s) {
   const g = s.copycats?.[0]
   const twins = s.copycat_share ? `${Math.round(s.copycat_share * s.tokens)} of ${s.tokens} long-tail Solana tokens (${share(s.copycat_share)}) share their ticker with another token on the radar` : ''
   const big = g ? `"${g.names[0]}" (${g.symbol}) exists ${g.n} times${g.first_at && g.last_at ? `, all launched within ${span(Date.parse(g.last_at) - Date.parse(g.first_at))}` : ''}` : ''
-  return { twins, big, flags: `${share(s.flagged_share)} carry at least one red or amber flag, and ${share(s.mint_live_share)} still have a live mint authority` }
+  const e = s.exit
+  const exit = e?.checked >= 10 ? `${e.lossy} of ${e.checked} radar tokens lose more than 10% on a $1,000 sale through Jupiter` : ''
+  const dead = exit && e.dead ? `for ${e.dead} of them nothing comes back at all, although CoinGecko's pool lists show ${usd(e.paper_liq)} of liquidity for them` : ''
+  return { exit, dead, twins, big, flags: `${share(s.flagged_share)} carry at least one red or amber flag, and ${share(s.mint_live_share)} still have a live mint authority` }
 }
 function report(s) {
   const p = reportParts(s)
-  return p.twins ? `Right now, <b>${esc(p.twins)}</b>: ${esc(p.big)}. ${esc(p.flags)}.` : `Right now, ${esc(p.flags)}.`
+  return [
+    p.exit && `Right now, <b>${esc(p.exit)}</b>${p.dead ? `; ${esc(p.dead)}` : ''}.`,
+    p.twins && `${p.exit ? '' : 'Right now, '}<b>${esc(p.twins)}</b>: ${esc(p.big)}.`,
+    `${esc(p.flags[0].toUpperCase() + p.flags.slice(1))}.`,
+  ].filter(Boolean).join(' ')
 }
 function reportText(s) {
   const p = reportParts(s)
-  return `${p.twins ? `${p.twins}. ${p.big}.` : ''} ${p.flags[0].toUpperCase() + p.flags.slice(1)}. Data by @coingecko_api, checked live on Solana:`.trim()
+  const lead = p.exit ? `${p.exit}${p.dead ? `; ${p.dead}` : ''}.` : p.twins ? `${p.twins}. ${p.big}.` : `${p.flags[0].toUpperCase() + p.flags.slice(1)}.`
+  return `${lead} Data by @coingecko_api, checked live on Solana:`
+}
+
+// Launchpad survival table: each cell is "alive of measured", or when the first cohort reaches that age.
+const AGES = [['h1', '1–2 hours', 0], ['d1', '1 day', 23], ['d3', '3 days', 71], ['d7', '7 days', 167]]
+function survivalBlock(sv) {
+  if (!sv?.since) return '<p class="muted">The first launches are sampled with the next data refresh.</p>'
+  const utc = (ms) => { const d = new Date(ms).toUTCString(); return `${d.slice(5, 11)} ${d.slice(17, 22)}` } // "13 Dec 20:40" (UTC)
+  const ready = (h) => utc(Date.parse(sv.since) + h * 3.6e6)
+  const cell = (c, h) => (c ? `<b class="${c.alive / c.n < 0.05 ? 'bad' : c.alive / c.n < 0.2 ? 'amber' : 'ok'}">${share(c.alive / c.n)}</b><br><span class="muted">${c.alive}/${c.n}</span>` : `<span class="muted" title="first result ${ready(h)} UTC">from<br>${ready(h).slice(0, 6)}</span>`)
+  const grad = (c) => (c?.grad_known ? `${share(c.graduated / c.grad_known)}<br><span class="muted">${c.graduated}/${c.grad_known}</span>` : 'n/a')
+  return `<table class="small surv"><thead><tr><th class="left">Launchpad</th>${AGES.map(([, l]) => `<th>${l}</th>`).join('')}<th>Graduated</th></tr></thead><tbody>
+    ${sv.lps.map((x) => `<tr><td class="left"><b>${esc(x.name)}</b><br><span class="muted">${x.n} tokens</span></td>${AGES.map(([k, , h]) => `<td>${cell(x.checks[k], h)}</td>`).join('')}<td>${grad(x.checks.h1)}</td></tr>`).join('')}
+  </tbody></table>
+  <p class="muted small">Share of sampled launches with real liquidity (at least ${usd(sv.real_liq)} across their pools and ${usd(sv.real_vol)} traded in 24 hours) at each age; "Graduated": left the launchpad's bonding curve by the 1–2 hour check. Times in UTC. Followed since ${utc(Date.parse(sv.since))} UTC: every ${sv.every_h} hours Lowtide stores up to ${sv.sample} of each launchpad's newest launches while they are 1–2 hours old and re-checks the same mints later; a token CoinGecko no longer returns counts as dead. The table is only as old as that window.</p>`
+}
+function exitBlock(e) {
+  if (!e?.checked) return '<p class="muted">The first $1,000 sale checks arrive with the next data refresh.</p>'
+  const rows = e.worst.map((w) => { const t = state.byMint.get(w.address); const x = t?.exit; return `<tr><td class="left"><a href="#/t/${esc(w.address)}">${esc(w.symbol)}</a></td><td>${usd(w.liq)}</td><td class="bad">${x?.route ? `${usd(x.out)} back` : 'no route'}</td><td class="muted">${x ? esc(x.at.slice(11, 16)) + ' UTC' : ''}</td></tr>` }).join('')
+  return `<p class="muted small" style="margin-top:-6px">Every hour the data job asks Jupiter, Solana's main swap router, for a quote that sells $1,000 of each radar token into SOL (quote only, nothing is signed). Last checks: ${e.checked} tokens. ${e.lossy} lose more than 10%; ${e.no_route} have no route at all.</p>
+  ${rows ? `<table class="small"><thead><tr><th class="left">Token</th><th>CoinGecko liquidity</th><th>$1,000 sale</th><th>Checked</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="ok">Every token checked returned something for $1,000.</p>'}`
 }
 
 const SORT = {
@@ -157,7 +195,7 @@ function renderTable() {
 const FLAG_NAMES = {
   honeypot: 'honeypot', mint: 'mint authority live', freeze: 'freeze authority live', thin: 'thin liquidity', shallow: 'shallow liquidity',
   churn: 'volume far above liquidity', cluster: 'shared whales', top10: 'concentrated holders', dev: 'developer holds a lot', holders: 'few holders', gtscore: 'low trust score',
-  nosells: 'no sells', copycat: 'copied ticker', selloff: 'heavy selling', spike: 'price spike', age: 'very new pool', unlisted: 'not on CoinGecko', pending: 'details pending',
+  nosells: 'no sells', exit: '$1k sale fails', copycat: 'copied ticker', selloff: 'heavy selling', spike: 'price spike', age: 'very new pool', unlisted: 'not on CoinGecko', pending: 'details pending',
 }
 
 // ---------- token page ----------
@@ -415,6 +453,8 @@ function aboutView() {
       <dt>Tokenized stocks</dt><dd>Regulated tokenized stocks (CoinGecko category "Tokenized Stocks", or a "- Backpack Securities" name) keep mint, freeze, pause and permanent-delegate powers and issuer custody on purpose. Lowtide shows those facts as grey context and leaves these tokens out of the high-risk count; market flags such as thin liquidity still apply.</dd>
       <dt>Copycat tickers</dt><dd>Different mints on the radar that use the same ticker (case and a leading "$" ignored). Every copy after the oldest pool gets an amber flag; the oldest gets a grey note. Pool creation time stands in for launch time.</dd>
       <dt>Exit liquidity</dt><dd>The cost of selling into the pools, estimated as a constant-product pool with half of the liquidity on each side: loss = value / (liquidity / 2 + value). The token page also asks Jupiter for a real sell quote at that moment.</dd>
+      <dt>The $1,000 sale</dt><dd>Every hour the data job sizes $1,000 of each token at CoinGecko's price, asks Jupiter for a quote into SOL and values the answer at CoinGecko's SOL price. No route is a red flag; a loss of 25% or more is red, 10–25% amber. Checks older than 6 hours are ignored.</dd>
+      <dt>Launchpad survival</dt><dd>Every 3 hours: up to 100 of the newest launches on Pump.fun, Raydium LaunchLab, Meteora DBC and Bags while they are 1–2 hours old (megafilter by DEX and pool age), re-checked after 1, 3 and 7 days with tokens/multi. Real liquidity means $10k or more across the token's pools and $1k or more traded in 24 hours. The sample is fixed at launch because CoinGecko's index drops dead pools over time.</dd>
     </dl></div>
     <div class="card"><h2>Where the risk sits, by DEX</h2>
       <div class="dexbars">${r.summary.by_dex.slice(0, 8).map((d) => `<span>${esc(d.dex)}</span><div class="bar"><span style="width:${(d.high / dexMax) * 100}%;background:var(--danger)"></span><span style="width:${((d.n - d.high) / dexMax) * 100}%;background:var(--accent);opacity:.55"></span></div><span class="muted">${d.n} tokens · ${share(d.high / d.n)} high risk</span>`).join('')}</div>
