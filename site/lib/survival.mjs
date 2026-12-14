@@ -1,7 +1,7 @@
 // Launchpad survival: every 3 hours the data job stores a sample of each launchpad's new tokens while they are
 // 1-2 hours old, then re-checks the same mints 1, 3 and 7 days later with CoinGecko's tokens/multi endpoint.
-// The cohort is fixed at launch because old dead pools leave the index: on 12 Dec 2026 one hour of pump.fun
-// launches held more than 1,200 pools at 1 day old, 592 at 7 days and 15 at 30 days, so counting survivors
+// The cohort is fixed at launch because old dead pools leave the index: on 12 Dec 2026 a one-hour window of pump.fun
+// launches held more than 1,200 pools at 1 day old, one at 7 days 592 and one at 30 days 15, so counting survivors
 // among the pools still listed would inflate the rate. A mint the API no longer returns counts as dead.
 import { parsePools, MAJORS } from './parse.mjs'
 

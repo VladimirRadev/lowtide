@@ -41,10 +41,13 @@ async function cg(path) {
   for (let attempt = 1; ; attempt++) {
     calls++
     const r = await fetch(API + path, { headers: { 'x-cg-pro-api-key': KEY, accept: 'application/json' } })
-    if (r.ok) return r.json()
+    // a 200 with an empty or cut body is retried like a 5xx (13 Dec 2026: 14 runs in a row died parsing one)
+    const body = r.ok ? await r.text().then((t) => { try { return JSON.parse(t) } catch { return undefined } }) : undefined
+    if (body !== undefined) return body
+    const why = r.ok ? 'invalid JSON' : `HTTP ${r.status}`
     // error text names the path only; the key travels in a header and is never logged
-    if ((r.status === 429 || r.status >= 500) && attempt < 3) { await sleep(3000 * attempt); continue }
-    throw new Error(`HTTP ${r.status} on ${path.split('?')[0]}`)
+    if ((r.ok || r.status === 429 || r.status >= 500) && attempt < 3) { await sleep(3000 * attempt); continue }
+    throw new Error(`${why} on ${path.split('?')[0]}`)
   }
 }
 
@@ -55,10 +58,11 @@ async function readPrev(name) {
   if (u.protocol === 'file:') {
     try { return JSON.parse(await readFile(u, 'utf8')) } catch (e) { if (e.code === 'ENOENT') return null; throw e }
   }
-  const r = await fetch(u)
+  let r = await fetch(u)
+  if (r.status >= 500) { await sleep(5000); r = await fetch(u) } // GitHub Pages answered 503 twice in 130 runs (13-14 Dec)
   if (r.status === 404) return null
   if (!r.ok) throw new Error(`HTTP ${r.status} reading the previous ${name}`)
-  return r.json()
+  try { return JSON.parse(await r.text()) } catch { throw new Error(`the previous ${name} is not valid JSON`) }
 }
 
 // Runs fn over items with a small concurrency, well under the 500 calls/minute limit.

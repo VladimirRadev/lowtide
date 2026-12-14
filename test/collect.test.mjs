@@ -19,12 +19,16 @@ const NO_ROUTE_MINT = JSON.parse(fx('megafilter')).data[0].relationships.base_to
 // opts: failList (a list call answers 404), prevStatus (status of the previous radar.json), ohlcvFails,
 // prevSurvival (the previous survival.json), jupLimited (Jupiter answers 429 to everything)
 async function run(opts = {}) {
-  const hits = { quote: 0, multi: 0, sample: 0 }
+  const hits = { quote: 0, multi: 0, sample: 0, empty: 0, prevFlaky: 0 }
   const server = createServer((req, res) => {
     const u = new URL(req.url, 'http://x')
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(body ?? '{}') }
     const p = u.pathname
-    if (p === '/prev/data/radar.json') return opts.prevStatus ? send(opts.prevStatus) : send(200, JSON.stringify(PREV_RADAR))
+    if (p === '/prev/data/radar.json') {
+      if (opts.prevEmpty) return send(200, '')
+      if (opts.prevFlaky && !hits.prevFlaky) { hits.prevFlaky = 1; return send(503) }
+      return opts.prevStatus ? send(opts.prevStatus) : send(200, JSON.stringify(PREV_RADAR))
+    }
     if (p === `/prev/data/c/${CLAUDIA}.json`) return send(200, JSON.stringify(OLD_CHART))
     if (p === '/prev/data/survival.json') return opts.prevSurvival ? send(200, JSON.stringify(opts.prevSurvival)) : send(404)
     if (p.startsWith('/prev/')) return send(404)
@@ -36,6 +40,7 @@ async function run(opts = {}) {
     if (p.endsWith('/simple/price')) return send(200, '{"solana":{"usd":125}}')
     if (p.includes('/tokens/multi/')) { hits.multi++; return send(200, fx('tokens_multi')) }
     if (p.endsWith('/onchain/pools/megafilter') && u.searchParams.get('dexes')) { hits.sample++; return send(200, fx('megafilter')) }
+    if (p.endsWith('/onchain/pools/megafilter') && opts.emptyOnce && u.searchParams.get('page') === '3' && !hits.empty) { hits.empty = 1; return send(200, '') }
     if (p.endsWith('/onchain/pools/megafilter')) return opts.failList && u.searchParams.get('page') === '2' ? send(404) : send(200, fx('megafilter'))
     if (p.endsWith('/trending_pools')) return send(200, fx('trending_pools'))
     if (p.endsWith('/info')) return send(200, fx('token_info'))
@@ -133,4 +138,20 @@ test('5b: the next run carries the cohorts forward, does not sample again, and m
   assert.equal(r.survival.cohorts.length, 5)
   assert.deepEqual(r.survival.cohorts[0].checks.d1, { at: r.survival.cohorts[0].checks.d1.at, n: 2, alive: 0, graduated: 0, grad_known: 0, missing: 2 })
   assert.equal(r.hits.multi, 1)
+})
+
+test('6a: an empty 200 answer from the API is retried like a 5xx (13 Dec: 14 runs died on "Unexpected end of JSON input")', async () => {
+  const r = await run({ emptyOnce: true })
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(r.hits.empty, 1)
+  assert.ok(r.radar.tokens.length > 0)
+})
+
+test('6b: the previous site gets one retry after a 503; an unreadable previous file fails the run and names it', async () => {
+  const flaky = await run({ prevFlaky: true })
+  assert.equal(flaky.code, 0, flaky.stderr)
+  const empty = await run({ prevEmpty: true })
+  assert.notEqual(empty.code, 0)
+  assert.equal(empty.radar, null)
+  assert.match(empty.stderr, /previous radar\.json is not valid JSON/)
 })
