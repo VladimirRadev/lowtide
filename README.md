@@ -2,7 +2,7 @@
 
 **The long tail of Solana, with the risks spelled out: CoinGecko on-chain data turned into plain flags, checked live against the chain.**
 
-**[Live app](https://vladimirradev.github.io/lowtide/)** · **[Demo video (2:58)](https://youtu.be/zSKKJGFdZS8)** · [X post](https://x.com/VladimirRadev07/status/2128576866587922752) · Long Tail hackathon (Superteam Earn × CoinGecko API), track **Analytics, Data & Media**
+**[Live app](https://vladimirradev.github.io/lowtide/)** · **[Demo video (2:53, 14 Dec data)](https://youtu.be/VMVlJvIHOOU)** · [X post](https://x.com/VladimirRadev07/status/2128576866587922752) · Long Tail hackathon (Superteam Earn × CoinGecko API), track **Analytics, Data & Media**
 
 > **What the radar measured on 14 Dec 2026 (data of 06:25 UTC).** Jupiter was asked what selling $1,000 of each radar token returns: 41 of 95 tokens lose more than 10%, and for 21 nothing comes back at all (no route, or under $1), although CoinGecko's pool lists still show $1.16M of liquidity and $48.1M of 24-hour volume for those 21. Launchpad survival, followed since 12 Dec 2026 21:52 UTC: of the launches sampled at 1–2 hours old, the share with at least $10k of liquidity and $1k traded a day later was 2 of 399 on Pump.fun, 1 of 136 on Raydium LaunchLab, 1 of 281 on Meteora DBC and 0 of 34 on Bags; on Meteora DBC 542 of 717 launches (76%) had already graduated from the bonding curve at 1–2 hours old, yet only 22 of the 717 had real liquidity at that age. The live page rebuilds these numbers from every data refresh.
 >
